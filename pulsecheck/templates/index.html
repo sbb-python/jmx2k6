@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>PulseCheck Performance Workspace</title>
+    <link rel="stylesheet" href="/static/app.css">
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="/" aria-label="PulseCheck home">
+          <span class="brand-mark">P</span>
+          <span><strong>PulseCheck</strong><small>Performance workspace</small></span>
+        </a>
+        <p class="nav-heading">WORKSPACE</p>
+        <a class="nav-link active" href="/">01 <span>Test runs</span></a>
+        <div class="sidebar-bottom">
+          <span class="online-dot"></span>
+          <span><strong>Local orchestrator</strong><small>Loopback only</small></span>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <span>Workspace <span class="slash">/</span> Test runs</span>
+          <span class="mode-badge"><span></span> LOCAL RUNNER</span>
+        </header>
+
+        <section class="page-heading">
+          <div>
+            <p class="eyebrow">PERFORMANCE TESTING</p>
+            <h1>Test run workspace</h1>
+            <p class="subtitle">Queue a bounded k6 or JMeter health check and review its results.</p>
+          </div>
+          <span class="api-chip"><span class="online-dot"></span> API ready</span>
+        </section>
+
+        <section class="notice" role="note">
+          <span class="notice-icon">i</span>
+          <p><strong>Local-only test target</strong>
+            Both runners target <code>127.0.0.1:8080/health</code>. Maximum 3 virtual
+            users, 30 seconds, and 20 queued runs. No external targets or AWS runner
+            are configured. This app binds to loopback and has no user authentication yet.
+          </p>
+        </section>
+
+        <section class="workspace-grid">
+          <form id="run-form" class="panel setup-panel">
+            <div class="panel-heading">
+              <div><p class="eyebrow">CONFIGURATION</p><h2>New local run</h2></div>
+              <span class="step-number">01</span>
+            </div>
+            <label for="tool">Test tool</label>
+            <select id="tool" name="tool">
+              <option value="k6">k6</option>
+              <option value="jmeter">Apache JMeter</option>
+            </select>
+            <div class="fixed-field">
+              <span class="field-icon">E</span>
+              <span><small>ENVIRONMENT</small><strong>Local machine</strong></span>
+              <span class="locked">FIXED</span>
+            </div>
+            <div class="fixed-field">
+              <span class="field-icon">S</span>
+              <span><small>SCENARIO</small><strong>GET /health</strong><code>127.0.0.1:8080</code></span>
+              <span class="locked">FIXED</span>
+            </div>
+            <div class="form-row">
+              <div>
+                <label for="virtual-users">Virtual users</label>
+                <select id="virtual-users" name="virtual_users">
+                  <option value="1">1 user</option>
+                  <option value="2">2 users</option>
+                  <option value="3">3 users</option>
+                </select>
+              </div>
+              <div>
+                <label for="duration">Duration</label>
+                <select id="duration" name="duration_seconds">
+                  <option value="5">5 seconds</option>
+                  <option value="10" selected>10 seconds</option>
+                  <option value="15">15 seconds</option>
+                  <option value="30">30 seconds</option>
+                </select>
+              </div>
+            </div>
+            <button id="submit-button" class="primary-button" type="submit">Queue performance run <span>→</span></button>
+            <p id="form-message" class="form-message" role="status">Runs execute one at a time in the worker queue.</p>
+          </form>
+
+          <section class="panel activity-panel" aria-live="polite">
+            <div class="panel-heading">
+              <div><p class="eyebrow">LATEST ACTIVITY</p><h2>Run status</h2></div>
+              <span class="live-pill"><span></span> LIVE</span>
+            </div>
+            <div id="run-empty" class="empty-state">
+              <span class="empty-icon">↗</span>
+              <strong>No run selected</strong>
+              <span>Queue a local check to see its status and metrics.</span>
+            </div>
+            <div id="run-detail" class="run-detail" hidden>
+              <div class="run-id-row"><span>RUN ID</span><code id="run-id"></code><strong id="run-status"></strong></div>
+              <div class="run-facts">
+                <div><small>Tool</small><strong id="run-tool"></strong></div>
+                <div><small>Users</small><strong id="run-users"></strong></div>
+                <div><small>Duration</small><strong id="run-duration"></strong></div>
+              </div>
+              <p id="run-message" class="run-message"></p>
+              <div class="metric-grid">
+                <div><small>Requests</small><strong id="metric-requests">—</strong></div>
+                <div><small>Average response</small><strong id="metric-average">—</strong></div>
+                <div><small>p95 response</small><strong id="metric-p95">—</strong></div>
+                <div><small>Failed requests</small><strong id="metric-failures">—</strong></div>
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <section class="panel history-panel">
+          <div class="panel-heading">
+            <div><p class="eyebrow">PERSISTED HISTORY</p><h2>Recent runs</h2></div>
+            <span id="run-count" class="run-count">0 runs</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>RUN ID</th><th>TOOL</th><th>SCENARIO</th><th>VUS</th><th>STATUS</th><th>CREATED</th></tr></thead>
+              <tbody id="run-history"><tr><td class="table-empty" colspan="6">No runs yet.</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+
+        <footer>LOCAL WORKSPACE · NO AUTHENTICATION OR AWS CONNECTION · Do not expose this service to a network.</footer>
+      </main>
+    </div>
+  </body>
+</html>

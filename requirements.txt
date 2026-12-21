@@ -1,0 +1,2 @@
+# Installs PulseCheck, web dependencies, and test dependencies from pyproject.toml.
+-e .[test]

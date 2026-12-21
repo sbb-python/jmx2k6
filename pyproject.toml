@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pulsecheck"
+version = "0.3.0"
+description = "Web workspace for bounded k6 and JMeter checks"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic==1.20.1",
+    "aiosqlite==0.22.1",
+    "arq==0.28.0",
+    "asyncpg==0.32.0",
+    "fastapi==0.168.4",
+    "jinja2==3.1.6",
+    "redis==5.3.1",
+    "sqlalchemy[asyncio]==2.1.10",
+    "uvicorn[standard]==0.58.0",
+]
+
+[project.optional-dependencies]
+test = [
+    "httpx==0.29.0",
+]
+
+[project.scripts]
+pulsecheck = "pulsecheck.web:main"
+
+[tool.setuptools]
+packages = ["pulsecheck", "pulsecheck.migrations", "pulsecheck.migrations.versions"]
+
+[tool.setuptools.package-data]
+pulsecheck = ["templates/*.html", "static/*", "scripts/*.js", "scripts/*.jmx"]
