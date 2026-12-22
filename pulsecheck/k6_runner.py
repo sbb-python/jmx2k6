@@ -42,7 +42,13 @@ def validate_settings(settings: RunSettings) -> None:
         raise K6RunError(f"Duration must be between 1 and {MAX_DURATION_SECONDS} seconds.")
 
 
-def find_k6_executable() -> str:
+def find_k6_executable(configured_path: str | None = None) -> str:
+    if configured_path is not None:
+        path = Path(configured_path)
+        if path.is_file():
+            return str(path)
+        raise K6RunError(f"Configured k6 executable was not found: {configured_path}")
+
     if os.name == "nt":
         program_files = os.environ.get("ProgramFiles")
         if program_files:
@@ -60,10 +66,12 @@ def build_command(
     executable: str,
     settings: RunSettings,
     summary_path: Path,
+    script_path: Path | None = None,
 ) -> list[str]:
     validate_settings(settings)
-    if not _SCRIPT_PATH.is_file():
-        raise K6RunError(f"The bundled k6 script is missing: {_SCRIPT_PATH}")
+    script_path = script_path or _SCRIPT_PATH
+    if not script_path.is_file():
+        raise K6RunError(f"The k6 script is missing: {script_path}")
     return [
         executable,
         "run",
@@ -73,7 +81,7 @@ def build_command(
         f"VUS={settings.virtual_users}",
         "--env",
         f"DURATION={settings.duration_seconds}s",
-        str(_SCRIPT_PATH),
+        str(script_path),
     ]
 
 
@@ -136,14 +144,18 @@ def parse_k6_summary(summary: object) -> RunMetrics:
     )
 
 
-def run_k6(settings: RunSettings) -> RunMetrics:
+def run_k6(
+    settings: RunSettings,
+    script_path: Path | None = None,
+    executable_path: str | None = None,
+) -> RunMetrics:
     validate_settings(settings)
-    executable = find_k6_executable()
+    executable = find_k6_executable(executable_path)
 
     try:
         with tempfile.TemporaryDirectory(prefix="pulsecheck-k6-") as directory:
             summary_path = Path(directory) / "summary.json"
-            command = build_command(executable, settings, summary_path)
+            command = build_command(executable, settings, summary_path, script_path)
             result = subprocess.run(
                 command,
                 capture_output=True,

@@ -21,7 +21,15 @@ class JMeterRunError(RuntimeError):
     pass
 
 
-def find_jmeter_executable() -> str:
+def find_jmeter_executable(configured_path: str | None = None) -> str:
+    if configured_path is not None:
+        path = Path(configured_path)
+        if path.is_file():
+            return str(path)
+        raise JMeterRunError(
+            f"Configured JMeter executable was not found: {configured_path}"
+        )
+
     executable = shutil.which("jmeter")
     if executable:
         return executable
@@ -35,18 +43,20 @@ def build_command(
     settings: RunSettings,
     results_path: Path,
     log_path: Path,
+    test_plan_path: Path | None = None,
 ) -> list[str]:
     try:
         validate_settings(settings)
     except K6RunError as error:
         raise JMeterRunError(str(error)) from error
-    if not _TEST_PLAN_PATH.is_file():
-        raise JMeterRunError(f"The bundled JMeter test plan is missing: {_TEST_PLAN_PATH}")
+    test_plan_path = test_plan_path or _TEST_PLAN_PATH
+    if not test_plan_path.is_file():
+        raise JMeterRunError(f"The JMeter test plan is missing: {test_plan_path}")
     return [
         executable,
         "-n",
         "-t",
-        str(_TEST_PLAN_PATH),
+        str(test_plan_path),
         "-l",
         str(results_path),
         "-j",
@@ -119,18 +129,28 @@ def _subprocess_command(command: list[str]) -> list[str]:
     return command
 
 
-def run_jmeter(settings: RunSettings) -> RunMetrics:
+def run_jmeter(
+    settings: RunSettings,
+    test_plan_path: Path | None = None,
+    executable_path: str | None = None,
+) -> RunMetrics:
     try:
         validate_settings(settings)
     except K6RunError as error:
         raise JMeterRunError(str(error)) from error
-    executable = find_jmeter_executable()
+    executable = find_jmeter_executable(executable_path)
 
     try:
         with tempfile.TemporaryDirectory(prefix="pulsecheck-jmeter-") as directory:
             results_path = Path(directory) / "results.jtl"
             log_path = Path(directory) / "jmeter.log"
-            command = build_command(executable, settings, results_path, log_path)
+            command = build_command(
+                executable,
+                settings,
+                results_path,
+                log_path,
+                test_plan_path,
+            )
             result = subprocess.run(
                 _subprocess_command(command),
                 capture_output=True,

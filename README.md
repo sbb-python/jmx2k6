@@ -22,9 +22,13 @@ Browser UI (Jinja templates + local JavaScript)
 
 The web process persists run requests to SQLite and processes them one at a time in a background worker. Load generators run outside the request handler, and normalized results are saved to the local database file. An optional PostgreSQL and Redis/ARQ configuration remains available for a separately managed multi-process deployment.
 
+The UI guides each run in order: choose a performance engine, choose a test folder and file, then configure the run and submit it.
+
 ## Scope and safety
 
 - Both runners use the fixed scenario `GET http://127.0.0.1:8080/health`; the UI accepts no target URL.
+- Environment profiles such as `perf03` and `perf06` are editable reference metadata only. Selecting one does not change the run target.
+- The Engine Setup view can configure the local k6 and JMeter launcher paths. These launchers execute local processes, so keep PulseCheck bound to loopback and do not expose it to a network.
 - Requests are capped at 3 virtual users and 30 seconds; each iteration has a one-second pause.
 - The database limits the number of queued or active runs to 20.
 - The web server binds to loopback (`127.0.0.1`) by default.
@@ -67,6 +71,44 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The API's interactive OpenA
 
 SQLite tables are created automatically. Run history is stored in `pulsecheck.db` in the project working directory. You do not need to start a separate worker.
 
+## Test Explorer
+
+The Test Explorer keeps separate folders for k6 and JMeter. Select the engine to switch its folder and browse that engine's tests in the nested tree. In local mode, enter a different path and select **Load folder**; it applies to the selected engine for the current app session and worker. Each engine shows up to 200 tests.
+
+By default, both engines use `pulsecheck/scripts` or the shared `PULSECHECK_TESTS_DIR`. Set per-engine variables to use independent default folders after restarting PulseCheck:
+
+```powershell
+$env:PULSECHECK_TESTS_DIR = "D:\performance-tests"
+$env:PULSECHECK_K6_TESTS_DIR = "D:\performance-tests\k6"
+$env:PULSECHECK_JMETER_TESTS_DIR = "D:\performance-tests\jmeter"
+.\.venv\Scripts\python.exe -m pulsecheck
+```
+
+```sh
+export PULSECHECK_TESTS_DIR=/home/me/performance-tests
+export PULSECHECK_K6_TESTS_DIR=/home/me/performance-tests/k6
+export PULSECHECK_JMETER_TESTS_DIR=/home/me/performance-tests/jmeter
+.venv/bin/python -m pulsecheck
+```
+
+The explorer recursively lists `.js` and `.jmx` files in that folder and lets you preview their source. Files are preview-only unless explicitly approved by the application; the bundled k6 and JMeter `local-health-check` plans are currently the only runnable test contents. Exact-content copies are runnable from any subfolder in the configured library. Edits to those approved files also make them preview-only until reviewed. Runnable tests are still restricted to the fixed local health endpoint and configured run limits.
+
+When using the optional external Redis/ARQ worker, configure the shared and/or per-engine test directory variables for both the API and worker before starting them; in-app folder changes are disabled in that mode.
+
+### Scenario Designer
+
+Choose **Build a test plan** in Step 2 to edit a plan tree and its component properties. The initial designer includes a Thread Group, HTTP Request, pacing timer, and response assertion. It can export the plan as a JMeter `.jmx` file or a k6 `.js` script.
+
+Exports are bounded to 3 virtual users and 30 seconds, and target only `http://127.0.0.1:8080/health`. Exported files are not automatically approved for PulseCheck execution; the Test Explorer's existing approval rules still apply.
+
+### Environment profiles
+
+Use **Environments** to add, edit, and delete named profiles with a reference Base URL and description. Test Explorer requires selecting a saved profile before continuing to Run Setup. The profile is informational only: the API and both runners continue to use the fixed local health endpoint. Profile URLs are not sent with run requests or used to make network connections.
+
+### Engine executable locations
+
+Open **Engine Setup** to enter an absolute path for `k6.exe`/`k6` and the JMeter launcher (`jmeter.bat`, `jmeter.cmd`, `jmeter.exe`, `jmeter.sh`, or `jmeter`). PulseCheck checks that the file exists and has the expected launcher name. Blank paths use the normal automatic detection behavior (the standard Windows k6 location or `PATH` for k6; `PATH` for JMeter). Saved locations are stored in the application database and are read by the worker for each queued run. JMeter still requires Java.
+
 ## Optional PostgreSQL and Redis/ARQ setup
 
 When you need a multi-process deployment, run PostgreSQL and Redis separately, set `DATABASE_URL` and `REDIS_URL`, then apply the PostgreSQL migrations:
@@ -93,6 +135,16 @@ Keep database credentials out of source control.
 
 - `GET /health` - health check
 - `GET /api/v1/config` - local target and run limits
+- `GET /api/v1/engine-config` - configured k6 and JMeter launcher paths
+- `PUT /api/v1/engine-config` - set or clear launcher paths
+- `GET /api/v1/environments` - saved environment reference profiles
+- `POST /api/v1/environments` - create an environment reference profile
+- `PUT /api/v1/environments/{id}` - update a profile
+- `DELETE /api/v1/environments/{id}` - delete a profile
+- `POST /api/v1/plans/export` - generate JMeter and k6 source from a bounded plan definition
+- `GET /api/v1/tests?tool=k6|jmeter` - discover tests in the selected engine's folder
+- `PUT /api/v1/tests/library` - change the selected engine's test folder for the local app session
+- `GET /api/v1/tests/{test_id}` - preview a test source file
 - `GET /api/v1/runs` - most recent persisted runs
 - `GET /api/v1/runs/{id}` - one run and its metrics
 - `POST /api/v1/runs` - validate, persist, and queue a local run

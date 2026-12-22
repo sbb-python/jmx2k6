@@ -16,7 +16,21 @@
           <span><strong>PulseCheck</strong><small>Performance workspace</small></span>
         </a>
         <p class="nav-heading">WORKSPACE</p>
-        <a class="nav-link active" href="/">01 <span>Test runs</span></a>
+        <button class="nav-link active" type="button" data-view-target="explorer">
+          <span class="nav-index">01</span><span>Test Explorer</span>
+        </button>
+        <button class="nav-link" type="button" data-view-target="designer">
+          <span class="nav-index">02</span><span>Scenario Designer</span>
+        </button>
+        <button class="nav-link" type="button" data-view-target="environments">
+          <span class="nav-index">03</span><span>Environments</span>
+        </button>
+        <button class="nav-link" type="button" data-view-target="engine-config">
+          <span class="nav-index">04</span><span>Engine Setup</span>
+        </button>
+        <button class="nav-link" type="button" data-view-target="runs">
+          <span class="nav-index">05</span><span>Run Setup</span>
+        </button>
         <div class="sidebar-bottom">
           <span class="online-dot"></span>
           <span><strong>Local orchestrator</strong><small>Loopback only</small></span>
@@ -25,49 +39,264 @@
 
       <main class="main-content">
         <header class="topbar">
-          <span>Workspace <span class="slash">/</span> Test runs</span>
+          <span>Workspace <span class="slash">/</span> <span id="view-breadcrumb">Test Explorer</span></span>
           <span class="mode-badge"><span></span> LOCAL RUNNER</span>
         </header>
 
         <section class="page-heading">
           <div>
             <p class="eyebrow">PERFORMANCE TESTING</p>
-            <h1>Test run workspace</h1>
-            <p class="subtitle">Queue a bounded k6 or JMeter health check and review its results.</p>
+            <h1 id="workspace-title">Test Explorer</h1>
+            <p id="workspace-subtitle" class="subtitle">Choose a performance engine, browse the test tree, and inspect a plan.</p>
           </div>
           <span class="api-chip"><span class="online-dot"></span> API ready</span>
         </section>
 
-        <section class="notice" role="note">
-          <span class="notice-icon">i</span>
-          <p><strong>Local-only test target</strong>
-            Both runners target <code>127.0.0.1:8080/health</code>. Maximum 3 virtual
-            users, 30 seconds, and 20 queued runs. No external targets or AWS runner
-            are configured. This app binds to loopback and has no user authentication yet.
-          </p>
-        </section>
-
-        <section class="workspace-grid">
-          <form id="run-form" class="panel setup-panel">
+        <section id="view-explorer" class="page-view">
+          <section class="panel engine-panel">
             <div class="panel-heading">
-              <div><p class="eyebrow">CONFIGURATION</p><h2>New local run</h2></div>
-              <span class="step-number">01</span>
+              <div><p class="eyebrow">PERFORMANCE ENGINE</p><h2>Choose a runner</h2></div>
             </div>
-            <label for="tool">Test tool</label>
+            <label for="tool">Engine</label>
             <select id="tool" name="tool">
               <option value="k6">k6</option>
               <option value="jmeter">Apache JMeter</option>
             </select>
-            <div class="fixed-field">
+            <div class="environment-selection">
               <span class="field-icon">E</span>
-              <span><small>ENVIRONMENT</small><strong>Local machine</strong></span>
-              <span class="locked">FIXED</span>
+              <div class="environment-selection-content">
+                <label for="environment-select">Environment profile <span aria-hidden="true">*</span></label>
+                <select id="environment-select" name="environment_profile" required>
+                  <option value="">Select an environment profile</option>
+                </select>
+                <p id="environment-profile-details" class="property-help">
+                  Select a profile before continuing. Runs still use the fixed localhost target.
+                </p>
+              </div>
+              <button class="text-button" type="button" data-view-target="environments">Manage</button>
+            </div>
+            <button class="text-button engine-config-link" type="button" data-view-target="engine-config">
+              Configure executable locations
+            </button>
+          </section>
+
+          <section class="panel test-explorer-panel">
+            <div class="panel-heading">
+              <div><p class="eyebrow">TEST EXPLORER</p><h2>Test library</h2></div>
+              <span id="test-count" class="run-count">Loading tests…</span>
+            </div>
+            <form id="library-form" class="library-controls">
+              <label for="tests-directory">Folder for selected engine</label>
+              <div class="folder-path-row">
+                <input
+                  id="tests-directory"
+                  name="tests_directory"
+                  type="text"
+                  autocomplete="off"
+                  placeholder="Enter the folder path on this machine"
+                  required
+                >
+                <button id="load-library-button" class="secondary-button" type="submit">Load folder</button>
+              </div>
+              <p id="library-message" class="library-message" role="status">
+                Each engine keeps its own folder. Select k6 or JMeter above to browse its tests.
+              </p>
+            </form>
+            <div class="explorer-grid">
+              <div id="test-list" class="test-list">
+                <p class="explorer-message">Loading configured test directory…</p>
+              </div>
+              <section class="test-preview" aria-live="polite">
+                <div class="preview-heading">
+                  <div>
+                    <h3 id="test-preview-name">Select a test file</h3>
+                    <code id="test-preview-path"></code>
+                  </div>
+                  <span id="test-preview-status" class="test-status">—</span>
+                </div>
+                <p id="test-preview-description" class="preview-description">
+                  Choose a file to inspect its source.
+                </p>
+                <div class="explorer-actions">
+                  <button id="use-selected-test" class="primary-button" type="button" disabled>
+                    Continue to Run Setup <span>→</span>
+                  </button>
+                </div>
+                <pre class="source-preview"><code id="test-source"></code></pre>
+              </section>
+            </div>
+          </section>
+        </section>
+
+        <section id="view-designer" class="page-view" hidden>
+          <section class="panel designer-panel">
+            <p class="builder-intro">
+              Design a bounded local plan, select components in the tree, and edit their properties.
+              Export the plan as a JMeter .jmx file or a k6 .js script.
+            </p>
+            <div class="designer-grid">
+              <nav class="plan-outline" aria-label="Test plan components">
+                <p class="eyebrow">PLAN STRUCTURE</p>
+                <ul class="plan-tree" role="tree" aria-label="New test plan">
+                  <li role="none">
+                    <button class="plan-tree-item" type="button" role="treeitem" aria-selected="true" data-component="plan">Test Plan</button>
+                    <ul role="group">
+                      <li role="none">
+                        <button class="plan-tree-item" type="button" role="treeitem" aria-selected="false" data-component="thread_group">Thread Group</button>
+                        <ul role="group">
+                          <li role="none"><button class="plan-tree-item" type="button" role="treeitem" aria-selected="false" data-component="http_request">HTTP Request</button></li>
+                          <li role="none"><button class="plan-tree-item" type="button" role="treeitem" aria-selected="false" data-component="timer">Pacing Timer</button></li>
+                          <li role="none"><button class="plan-tree-item" type="button" role="treeitem" aria-selected="false" data-component="assertion">Response Assertion</button></li>
+                        </ul>
+                      </li>
+                    </ul>
+                  </li>
+                </ul>
+              </nav>
+              <section class="property-editor" aria-live="polite">
+                <div class="property-heading">
+                  <p class="eyebrow">COMPONENT PROPERTIES</p>
+                  <h3 id="property-title">Test Plan</h3>
+                </div>
+                <div data-component-properties="plan">
+                  <label for="builder-plan-name">Plan name</label>
+                  <input id="builder-plan-name" type="text" maxlength="80" value="PulseCheck Local Check" required>
+                  <p class="property-help">Used as the test plan name in both exports.</p>
+                </div>
+                <div data-component-properties="thread_group" hidden>
+                  <label for="builder-users">Virtual users</label>
+                  <input id="builder-users" type="number" min="1" max="3" value="1">
+                  <label for="builder-duration">Duration (seconds)</label>
+                  <input id="builder-duration" type="number" min="1" max="30" value="10">
+                  <p class="property-help">PulseCheck exports are capped at 3 users and 30 seconds.</p>
+                </div>
+                <div data-component-properties="http_request" hidden>
+                  <label for="builder-method">Method</label>
+                  <input id="builder-method" type="text" value="GET" readonly>
+                  <label for="builder-target">Target</label>
+                  <input id="builder-target" type="text" value="http://127.0.0.1:8080/health" readonly>
+                  <p class="property-help">The initial builder is restricted to this local health endpoint.</p>
+                </div>
+                <div data-component-properties="timer" hidden>
+                  <label for="builder-timer">Delay between requests (milliseconds)</label>
+                  <input id="builder-timer" type="number" min="0" max="5000" value="1000">
+                  <p class="property-help">Choose a pacing delay from 0 to 5000 ms.</p>
+                </div>
+                <div data-component-properties="assertion" hidden>
+                  <label for="builder-status-code">Expected HTTP status code</label>
+                  <input id="builder-status-code" type="number" min="100" max="599" value="200">
+                  <p class="property-help">Both engines will check each response against this status.</p>
+                </div>
+              </section>
+            </div>
+            <div class="builder-export-actions">
+              <button id="export-jmeter" class="secondary-button" type="button">Export JMeter .jmx</button>
+              <button id="export-k6" class="secondary-button" type="button">Export k6 .js</button>
+            </div>
+            <p id="builder-message" class="library-message" role="status">
+              Exports target the local health endpoint. Generated plans are not directly runnable from PulseCheck unless approved.
+            </p>
+            <section id="builder-preview" class="builder-preview" aria-live="polite" hidden>
+              <h3 id="builder-preview-title">Generated source</h3>
+              <pre class="source-preview"><code id="builder-source"></code></pre>
+            </section>
+          </section>
+        </section>
+
+        <section id="view-environments" class="page-view" hidden>
+          <section class="notice" role="note">
+            <span class="notice-icon">i</span>
+            <p><strong>Reference profiles only</strong>
+              Names and Base URLs help identify environments such as perf03 and perf06.
+              They are saved as metadata and never change the run target, which remains
+              <code>127.0.0.1:8080/health</code>.
+            </p>
+          </section>
+          <div class="environment-workspace">
+            <form id="environment-form" class="panel environment-form">
+              <div class="panel-heading">
+                <div><p class="eyebrow">ENVIRONMENT MANAGER</p><h2 id="environment-form-title">Add a profile</h2></div>
+              </div>
+              <label for="environment-name">Name</label>
+              <input id="environment-name" name="name" type="text" maxlength="80" placeholder="perf03" required>
+              <label for="environment-base-url">Reference Base URL</label>
+              <input id="environment-base-url" name="base_url" type="url" maxlength="2048" placeholder="https://perf03.example.internal" required>
+              <label for="environment-description">Description</label>
+              <textarea id="environment-description" name="description" maxlength="500" rows="3" placeholder="Purpose or owner of this environment"></textarea>
+              <div class="environment-form-actions">
+                <button id="save-environment-button" class="primary-button" type="submit">Save profile</button>
+                <button id="cancel-environment-edit" class="secondary-button" type="button" hidden>Cancel edit</button>
+              </div>
+              <p id="environment-message" class="library-message" role="status">Base URLs are informational; runs remain localhost-only.</p>
+            </form>
+            <section class="panel environment-list-panel">
+              <div class="panel-heading">
+                <div><p class="eyebrow">SAVED PROFILES</p><h2>Environments</h2></div>
+                <span id="environment-count" class="run-count">0 profiles</span>
+              </div>
+              <div id="environment-list" class="environment-list" aria-live="polite">
+                <p class="explorer-message">Loading environment profiles…</p>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section id="view-engine-config" class="page-view" hidden>
+          <section class="notice" role="note">
+            <span class="notice-icon">i</span>
+            <p><strong>Local runner configuration</strong>
+              Enter absolute paths to the k6 and JMeter launchers on this machine.
+              These paths are used only to start the selected test engine; test targets
+              remain fixed to the local health endpoint.
+            </p>
+          </section>
+          <form id="engine-config-form" class="panel engine-config-panel">
+            <div class="panel-heading">
+              <div><p class="eyebrow">PERFORMANCE ENGINE</p><h2>Executable locations</h2></div>
+            </div>
+            <label for="k6-executable-path">k6 executable path</label>
+            <input id="k6-executable-path" name="k6_path" type="text" maxlength="4096" autocomplete="off" placeholder="C:\Program Files\k6\k6.exe">
+            <p class="property-help">Use the full path to k6.exe (Windows) or k6. Leave blank to use the standard installation location or PATH.</p>
+            <label for="jmeter-executable-path">Apache JMeter launcher path</label>
+            <input id="jmeter-executable-path" name="jmeter_path" type="text" maxlength="4096" autocomplete="off" placeholder="C:\apache-jmeter\bin\jmeter.bat">
+            <p class="property-help">Use the full path to jmeter.bat, jmeter.cmd, jmeter.exe, jmeter.sh, or jmeter. JMeter also requires Java.</p>
+            <div class="engine-config-actions">
+              <button id="save-engine-config" class="primary-button" type="submit">Save executable locations</button>
+              <button id="reset-engine-config" class="secondary-button" type="button">Use automatic detection</button>
+            </div>
+            <p id="engine-config-message" class="library-message" role="status">Blank paths use automatic detection.</p>
+          </form>
+        </section>
+
+        <section id="view-runs" class="page-view" hidden>
+          <section class="notice" role="note">
+            <span class="notice-icon">i</span>
+            <p><strong>Local-only test target</strong>
+              Runnable plans target <code>127.0.0.1:8080/health</code>. Maximum 3 virtual
+              users, 30 seconds, and 20 queued runs. No external targets or AWS runner
+              are configured. Environment profiles are reference metadata only. Custom files can be previewed; only approved local plans can run.
+              This app binds to loopback and has no user authentication yet.
+            </p>
+          </section>
+
+          <section class="workspace-grid">
+          <form id="run-form" class="panel setup-panel">
+            <div class="panel-heading">
+              <div><p class="eyebrow">STEP 05 · RUN SETTINGS</p><h2>Configure and run</h2></div>
+              <span class="step-number">05</span>
+            </div>
+            <input id="test-id" name="test_id" type="hidden">
+            <div class="fixed-field">
+              <span class="field-icon">T</span>
+              <span><small>SELECTED TEST</small><strong id="selected-test-name">None</strong></span>
+              <span class="locked">EXPLORER</span>
             </div>
             <div class="fixed-field">
               <span class="field-icon">S</span>
               <span><small>SCENARIO</small><strong>GET /health</strong><code>127.0.0.1:8080</code></span>
               <span class="locked">FIXED</span>
             </div>
+            <p class="property-help run-target-help">The selected profile does not change this target.</p>
             <div class="form-row">
               <div>
                 <label for="virtual-users">Virtual users</label>
@@ -87,8 +316,8 @@
                 </select>
               </div>
             </div>
-            <button id="submit-button" class="primary-button" type="submit">Queue performance run <span>→</span></button>
-            <p id="form-message" class="form-message" role="status">Runs execute one at a time in the worker queue.</p>
+            <button id="submit-button" class="primary-button" type="submit" disabled>Queue selected test <span>→</span></button>
+            <p id="form-message" class="form-message" role="status">Select an approved plan from Test Explorer.</p>
           </form>
 
           <section class="panel activity-panel" aria-live="polite">
@@ -104,6 +333,7 @@
             <div id="run-detail" class="run-detail" hidden>
               <div class="run-id-row"><span>RUN ID</span><code id="run-id"></code><strong id="run-status"></strong></div>
               <div class="run-facts">
+                <div><small>Test</small><strong id="run-test"></strong></div>
                 <div><small>Tool</small><strong id="run-tool"></strong></div>
                 <div><small>Users</small><strong id="run-users"></strong></div>
                 <div><small>Duration</small><strong id="run-duration"></strong></div>
@@ -119,17 +349,18 @@
           </section>
         </section>
 
-        <section class="panel history-panel">
+          <section class="panel history-panel">
           <div class="panel-heading">
             <div><p class="eyebrow">PERSISTED HISTORY</p><h2>Recent runs</h2></div>
             <span id="run-count" class="run-count">0 runs</span>
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>RUN ID</th><th>TOOL</th><th>SCENARIO</th><th>VUS</th><th>STATUS</th><th>CREATED</th></tr></thead>
+              <thead><tr><th>RUN ID</th><th>TEST</th><th>TOOL</th><th>VUS</th><th>STATUS</th><th>CREATED</th></tr></thead>
               <tbody id="run-history"><tr><td class="table-empty" colspan="6">No runs yet.</td></tr></tbody>
             </table>
           </div>
+          </section>
         </section>
 
         <footer>LOCAL WORKSPACE · NO AUTHENTICATION OR AWS CONNECTION · Do not expose this service to a network.</footer>

@@ -6,7 +6,7 @@ from uuid import uuid4
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from pulsecheck.k6_runner import K6RunError, RunMetrics
-from pulsecheck.models import Base, RunRecord
+from pulsecheck.models import Base, EngineConfiguration, RunRecord
 from pulsecheck.worker import execute_run
 
 
@@ -67,6 +67,47 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             await execute_run({"session_factory": self.session_factory}, self.run_id)
             await execute_run({"session_factory": self.session_factory}, self.run_id)
         runner.assert_called_once()
+
+    async def test_worker_passes_configured_executable_for_selected_engine(self) -> None:
+        jmeter_run_id = str(uuid4())
+        async with self.session_factory() as session:
+            session.add(
+                EngineConfiguration(
+                    id="default",
+                    k6_path="C:\\tools\\k6.exe",
+                    jmeter_path="C:\\tools\\jmeter.bat",
+                )
+            )
+            session.add(
+                RunRecord(
+                    id=jmeter_run_id,
+                    tool="jmeter",
+                    scenario_id="local-health-check",
+                    status="QUEUED",
+                    virtual_users=1,
+                    duration_seconds=5,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            await session.commit()
+
+        with patch(
+            "pulsecheck.worker.run_k6",
+            return_value=RunMetrics(1, 1.0, 1.0, 0.0),
+        ) as k6_runner:
+            with patch(
+                "pulsecheck.worker.run_jmeter",
+                return_value=RunMetrics(1, 1.0, 1.0, 0.0),
+            ) as jmeter_runner:
+                context = {"session_factory": self.session_factory}
+                await execute_run(context, self.run_id)
+                await execute_run(context, jmeter_run_id)
+
+        self.assertEqual(k6_runner.call_args.args[2], "C:\\tools\\k6.exe")
+        self.assertEqual(
+            jmeter_runner.call_args.args[2],
+            "C:\\tools\\jmeter.bat",
+        )
 
 
 if __name__ == "__main__":

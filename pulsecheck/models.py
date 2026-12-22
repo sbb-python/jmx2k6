@@ -9,6 +9,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
@@ -73,3 +74,24 @@ class OutboxMessage(Base):
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class EnvironmentProfile(Base):
+    __tablename__ = "environment_profiles"
+    __table_args__ = (
+        UniqueConstraint("name_key", name="uq_environment_profiles_name_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    name_key: Mapped[str] = mapped_column(String(240), nullable=False)
+    base_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class EngineConfiguration(Base):
+    __tablename__ = "engine_configuration"
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    k6_path: Mapped[str | None] = mapped_column(Text)
+    jmeter_path: Mapped[str | None] = mapped_column(Text)
