@@ -15,4 +15,5 @@ pulsecheck.db-shm
 pulsecheck.db-wal
 *.log
 *.jtl
+source_bundle.txt
 ~$*

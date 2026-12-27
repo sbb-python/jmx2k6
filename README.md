@@ -22,7 +22,7 @@ Browser UI (Jinja templates + local JavaScript)
 
 The web process persists run requests to SQLite and processes them one at a time in a background worker. Load generators run outside the request handler, and normalized results are saved to the local database file. An optional PostgreSQL and Redis/ARQ configuration remains available for a separately managed multi-process deployment.
 
-The UI guides each run in order: choose a performance engine, choose a test folder and file, then configure the run and submit it.
+The UI guides each run in order: choose a performance engine, select a required environment profile, choose a test folder and file, then configure and submit the run.
 
 ## Scope and safety
 
@@ -71,6 +71,16 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The API's interactive OpenA
 
 SQLite tables are created automatically. Run history is stored in `pulsecheck.db` in the project working directory. You do not need to start a separate worker.
 
+## Export source files into one text file
+
+To create a readable snapshot of the repository's code and configuration files, run:
+
+```powershell
+.\.venv\Scripts\python.exe .\export_source_bundle.py
+```
+
+This creates `source_bundle.txt` in the repository root. Each file is preceded by its relative path, preserving the folder structure in the bundle. Git supplies the file list, so ignored files and directories (including `.venv`, `.vscode`, and `.git`) are skipped. Common source and configuration formats are included; binary assets, documentation, and environment secret files are excluded. Use `--output` to choose another destination. The generated bundle is ignored by Git and does not replace the original files.
+
 ## Test Explorer
 
 The Test Explorer keeps separate folders for k6 and JMeter. Select the engine to switch its folder and browse that engine's tests in the nested tree. In local mode, enter a different path and select **Load folder**; it applies to the selected engine for the current app session and worker. Each engine shows up to 200 tests.
@@ -103,7 +113,7 @@ Exports are bounded to 3 virtual users and 30 seconds, and target only `http://1
 
 ### Environment profiles
 
-Use **Environments** to add, edit, and delete named profiles with a reference Base URL and description. Test Explorer requires selecting a saved profile before continuing to Run Setup. The profile is informational only: the API and both runners continue to use the fixed local health endpoint. Profile URLs are not sent with run requests or used to make network connections.
+Use **Environments** to add, edit, and delete named profiles with a reference Base URL and description. In Test Explorer, select a saved profile after choosing a runner; this is required before continuing to Run Setup. The profile is informational only: the API and both runners continue to use the fixed local health endpoint. Profile URLs are not sent with run requests or used to make network connections.
 
 ### Engine executable locations
 
@@ -144,7 +154,7 @@ Keep database credentials out of source control.
 - `POST /api/v1/plans/export` - generate JMeter and k6 source from a bounded plan definition
 - `GET /api/v1/tests?tool=k6|jmeter` - discover tests in the selected engine's folder
 - `PUT /api/v1/tests/library` - change the selected engine's test folder for the local app session
-- `GET /api/v1/tests/{test_id}` - preview a test source file
+- `GET /api/v1/tests/{test_id}?tool=k6|jmeter` - preview a test source file for the selected engine
 - `GET /api/v1/runs` - most recent persisted runs
 - `GET /api/v1/runs/{id}` - one run and its metrics
 - `POST /api/v1/runs` - validate, persist, and queue a local run
