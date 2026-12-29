@@ -71,15 +71,9 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080). The API's interactive OpenA
 
 SQLite tables are created automatically. Run history is stored in `pulsecheck.db` in the project working directory. You do not need to start a separate worker.
 
-## Export source files into one text file
+## Consolidated source snapshot
 
-To create a readable snapshot of the repository's code and configuration files, run:
-
-```powershell
-.\.venv\Scripts\python.exe .\export_source_bundle.py
-```
-
-This creates `source_bundle.txt` in the repository root. Each file is preceded by its relative path, preserving the folder structure in the bundle. Git supplies the file list, so ignored files and directories (including `.venv`, `.vscode`, and `.git`) are skipped. Common source and configuration formats are included; binary assets, documentation, and environment secret files are excluded. Use `--output` to choose another destination. The generated bundle is ignored by Git and does not replace the original files.
+`source_bundle.txt` is a readable snapshot of the project's source and configuration files, with each relative file path shown above its contents. The normal folder-based source files remain authoritative; refresh the snapshot whenever those files change.
 
 ## Test Explorer
 
