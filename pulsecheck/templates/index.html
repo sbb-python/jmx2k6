@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <title>PulseCheck Performance Workspace</title>
-    <link rel="stylesheet" href="/static/app.css">
-    <script src="/static/app.js" defer></script>
+    <link rel="stylesheet" href="/static/app.css?v=scenario-2">
+    <script src="/static/app.js?v=scenario-2" defer></script>
   </head>
   <body>
     <div class="app-shell">
@@ -25,11 +25,23 @@
         <button class="nav-link" type="button" data-view-target="environments">
           <span class="nav-index">03</span><span>Environments</span>
         </button>
+        <button class="nav-link" type="button" data-view-target="services">
+          <span class="nav-index">04</span><span>Services & Endpoints</span>
+        </button>
+        <button class="nav-link" type="button" data-view-target="playwright">
+          <span class="nav-index">05</span><span>Playwright</span>
+        </button>
+        <button class="nav-link" type="button" data-view-target="oauth">
+          <span class="nav-index">06</span><span>OAuth Profiles</span>
+        </button>
         <button class="nav-link" type="button" data-view-target="engine-config">
-          <span class="nav-index">04</span><span>Engine Setup</span>
+          <span class="nav-index">07</span><span>Engine Setup</span>
         </button>
         <button class="nav-link" type="button" data-view-target="runs">
-          <span class="nav-index">05</span><span>Run Setup</span>
+          <span class="nav-index">08</span><span>Run Setup</span>
+        </button>
+        <button class="nav-link" type="button" data-view-target="reporting">
+          <span class="nav-index">09</span><span>Reporting</span>
         </button>
         <div class="sidebar-bottom">
           <span class="online-dot"></span>
@@ -70,7 +82,7 @@
                   <option value="">Select an environment profile</option>
                 </select>
                 <p id="environment-profile-details" class="property-help">
-                  Select a profile before continuing. Runs still use the fixed localhost target.
+                  Select an allow-listed environment profile before continuing.
                 </p>
               </div>
               <button class="text-button" type="button" data-view-target="environments">Manage</button>
@@ -121,7 +133,22 @@
                   <button id="use-selected-test" class="primary-button" type="button" disabled>
                     Continue to Run Setup <span>→</span>
                   </button>
+                  <button id="convert-to-k6" class="secondary-button" type="button" hidden>
+                    Convert JMeter plan to k6
+                  </button>
                 </div>
+                <section id="conversion-result" class="conversion-result" aria-live="polite" hidden>
+                  <div class="panel-heading">
+                    <h3>Generated k6 script</h3>
+                    <button id="download-converted-k6" class="secondary-button" type="button" disabled>
+                      Download .js
+                    </button>
+                  </div>
+                  <p id="conversion-summary" class="preview-description"></p>
+                  <ul id="conversion-warnings" class="conversion-warnings"></ul>
+                  <pre class="source-preview"><code id="converted-k6-source"></code></pre>
+                </section>
+                <p id="conversion-message" class="library-message" role="status" hidden></p>
                 <pre class="source-preview"><code id="test-source"></code></pre>
               </section>
             </div>
@@ -165,17 +192,17 @@
                 </div>
                 <div data-component-properties="thread_group" hidden>
                   <label for="builder-users">Virtual users</label>
-                  <input id="builder-users" type="number" min="1" max="3" value="1">
+                  <input id="builder-users" type="number" min="1" max="50" value="1">
                   <label for="builder-duration">Duration (seconds)</label>
-                  <input id="builder-duration" type="number" min="1" max="30" value="10">
-                  <p class="property-help">PulseCheck exports are capped at 3 users and 30 seconds.</p>
+                  <input id="builder-duration" type="number" min="1" max="300" value="10">
+                  <p id="builder-limit-help" class="property-help">PulseCheck exports are bounded by the configured run ceilings.</p>
                 </div>
                 <div data-component-properties="http_request" hidden>
                   <label for="builder-method">Method</label>
                   <input id="builder-method" type="text" value="GET" readonly>
                   <label for="builder-target">Target</label>
                   <input id="builder-target" type="text" value="http://127.0.0.1:8080/health" readonly>
-                  <p class="property-help">The initial builder is restricted to this local health endpoint.</p>
+                  <p class="property-help">The initial builder export uses the local health endpoint.</p>
                 </div>
                 <div data-component-properties="timer" hidden>
                   <label for="builder-timer">Delay between requests (milliseconds)</label>
@@ -194,22 +221,50 @@
               <button id="export-k6" class="secondary-button" type="button">Export k6 .js</button>
             </div>
             <p id="builder-message" class="library-message" role="status">
-              Exports target the local health endpoint. Generated plans are not directly runnable from PulseCheck unless approved.
+              Exports use the local health endpoint. Generated plans are not directly runnable from PulseCheck unless approved.
             </p>
             <section id="builder-preview" class="builder-preview" aria-live="polite" hidden>
               <h3 id="builder-preview-title">Generated source</h3>
               <pre class="source-preview"><code id="builder-source"></code></pre>
             </section>
           </section>
+          <section class="panel catalog-form">
+            <div class="panel-heading">
+              <div><p class="eyebrow">MULTI-REQUEST SCENARIOS</p><h2>Saved scenario definitions</h2></div>
+            </div>
+            <p class="property-help">Save ordered endpoint steps and extraction rules, then run them from Run Setup. Definitions and CSV data are stored unencrypted; do not enter credentials or secrets.</p>
+            <label for="scenario-saved">Saved scenario</label>
+            <select id="scenario-saved"><option value="">New scenario</option></select>
+            <label for="scenario-name">Scenario name</label>
+            <input id="scenario-name" type="text" maxlength="80" placeholder="Customer flow">
+            <label for="scenario-endpoint">Endpoint to add</label>
+            <select id="scenario-endpoint"><option value="">Select a saved endpoint</option></select>
+            <button id="scenario-add-step" type="button" class="secondary-button">Add endpoint step</button>
+            <label for="scenario-definition">Scenario definition (JSON)</label>
+            <textarea id="scenario-definition" rows="14" spellcheck="false">{
+  "variables": {},
+  "steps": []
+}</textarea>
+            <p class="property-help">Use &#123;&#123;variable&#125;&#125; in path_suffix, JSON body values, or non-sensitive headers. Define extract entries with name, source (json or header), and selector (for example $.id or X-Request-ID). Path suffixes are appended to the saved endpoint path. Add variables only after the step that extracts them.</p>
+            <p class="property-help">Optional checks per step: expect_status (for example 201; otherwise any 2xx passes) and expect_text (text the response must contain). To send a token from an earlier step, use an Authorization header of Bearer &#123;&#123;token&#125;&#125;. A failed step skips the rest of that pass.</p>
+            <label for="scenario-data">Test data (CSV, optional)</label>
+            <textarea id="scenario-data" rows="5" spellcheck="false" placeholder="username,product&#10;alice,101&#10;bob,102"></textarea>
+            <p class="property-help">The first row names the variables. Each pass through the scenario uses the next row, up to 1000 rows.</p>
+            <div class="environment-form-actions">
+              <button id="scenario-save" type="button" class="primary-button">Save scenario</button>
+              <button id="scenario-delete" type="button" class="danger-button" disabled>Delete scenario</button>
+            </div>
+            <p id="scenario-message" class="library-message" role="status"></p>
+          </section>
         </section>
 
         <section id="view-environments" class="page-view" hidden>
           <section class="notice" role="note">
             <span class="notice-icon">i</span>
-            <p><strong>Reference profiles only</strong>
+            <p><strong>Allow-listed test targets</strong>
               Names and Base URLs help identify environments such as perf03 and perf06.
-              They are saved as metadata and never change the run target, which remains
-              <code>127.0.0.1:8080/health</code>.
+              A profile can be used only when its exact origin is configured in
+              <code>PULSECHECK_ALLOWED_TARGETS</code>. Runs call only its <code>/health</code> endpoint.
             </p>
           </section>
           <div class="environment-workspace">
@@ -219,7 +274,7 @@
               </div>
               <label for="environment-name">Name</label>
               <input id="environment-name" name="name" type="text" maxlength="80" placeholder="perf03" required>
-              <label for="environment-base-url">Reference Base URL</label>
+              <label for="environment-base-url">Base URL</label>
               <input id="environment-base-url" name="base_url" type="url" maxlength="2048" placeholder="https://perf03.example.internal" required>
               <label for="environment-description">Description</label>
               <textarea id="environment-description" name="description" maxlength="500" rows="3" placeholder="Purpose or owner of this environment"></textarea>
@@ -227,7 +282,7 @@
                 <button id="save-environment-button" class="primary-button" type="submit">Save profile</button>
                 <button id="cancel-environment-edit" class="secondary-button" type="button" hidden>Cancel edit</button>
               </div>
-              <p id="environment-message" class="library-message" role="status">Base URLs are informational; runs remain localhost-only.</p>
+              <p id="environment-message" class="library-message" role="status">Only origins configured in PULSECHECK_ALLOWED_TARGETS can be saved as run targets.</p>
             </form>
             <section class="panel environment-list-panel">
               <div class="panel-heading">
@@ -241,13 +296,173 @@
           </div>
         </section>
 
+        <section id="view-services" class="page-view" hidden>
+          <section class="notice" role="note">
+            <span class="notice-icon">i</span>
+            <p><strong>Allow-listed service targets</strong>
+              Every environment-specific service base URL must use an origin configured in
+              <code>PULSECHECK_ALLOWED_TARGETS</code>. Endpoints are combined with that base URL.
+              Non-GET requests can change data and always require confirmation.
+            </p>
+          </section>
+          <div class="catalog-workspace">
+            <form id="service-form" class="panel catalog-form">
+              <div class="panel-heading">
+                <div><p class="eyebrow">SERVICE CATALOG</p><h2 id="service-form-title">Add a microservice</h2></div>
+              </div>
+              <label for="service-name">Service name</label>
+              <input id="service-name" type="text" maxlength="120" placeholder="Customer API" required>
+              <label for="service-description">Description</label>
+              <textarea id="service-description" maxlength="500" rows="2"></textarea>
+              <label for="service-default-oauth">Default OAuth profile</label>
+              <select id="service-default-oauth"><option value="">No default authentication</option></select>
+              <div id="service-base-urls"></div>
+              <div class="catalog-form-actions">
+                <button id="save-service" class="primary-button" type="submit">Save service</button>
+                <button id="cancel-service-edit" class="secondary-button" type="button" hidden>Cancel edit</button>
+              </div>
+              <p id="service-message" class="library-message" role="status"></p>
+            </form>
+            <section class="panel catalog-list-panel">
+              <div class="panel-heading">
+                <div><p class="eyebrow">SAVED SERVICES</p><h2>Microservices & endpoints</h2></div>
+                <span id="service-count" class="run-count">0 services</span>
+              </div>
+              <div id="service-list" class="catalog-list" aria-live="polite"></div>
+            </section>
+          </div>
+          <form id="endpoint-form" class="panel catalog-form endpoint-form">
+            <div class="panel-heading">
+              <div><p class="eyebrow">ENDPOINT CATALOG</p><h2 id="endpoint-form-title">Add an endpoint</h2></div>
+            </div>
+            <div class="catalog-fields">
+              <div><label for="endpoint-service">Microservice</label><select id="endpoint-service" required><option value="">Select a service</option></select></div>
+              <div><label for="endpoint-name">Endpoint name</label><input id="endpoint-name" maxlength="120" placeholder="Create customer" required></div>
+              <div><label for="endpoint-method">HTTP method</label><select id="endpoint-method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select></div>
+              <div><label for="endpoint-path">Path</label><input id="endpoint-path" maxlength="2048" placeholder="/v1/customers" required></div>
+              <div><label for="endpoint-oauth">OAuth override</label><select id="endpoint-oauth"><option value="">Use service default</option></select></div>
+            </div>
+            <label for="endpoint-body">Optional JSON request body</label>
+            <textarea id="endpoint-body" rows="4" placeholder='{"example": true}'></textarea>
+            <div class="catalog-form-actions">
+              <button id="save-endpoint" class="secondary-button" type="submit">Add endpoint</button>
+              <button id="cancel-endpoint-edit" class="secondary-button" type="button" hidden>Cancel edit</button>
+            </div>
+            <p id="endpoint-message" class="library-message" role="status"></p>
+          </form>
+        </section>
+
+        <section id="view-oauth" class="page-view" hidden>
+          <section class="notice" role="note">
+            <span class="notice-icon">!</span>
+            <p><strong>Choose an OAuth grant</strong>
+              Client credentials is recommended for service-to-service authentication.
+              The password grant is deprecated and retained for existing profiles.
+              Use only with a trusted identity provider. Credentials can use the local OS keyring
+              or encrypted database storage; secrets are never returned by the API.
+            </p>
+          </section>
+          <div class="catalog-workspace">
+            <form id="oauth-form" class="panel catalog-form">
+              <div class="panel-heading">
+                <div><p class="eyebrow">OAUTH 2.0</p><h2 id="oauth-form-title">Add an OAuth profile</h2></div>
+              </div>
+              <label for="oauth-name">Profile name</label>
+              <input id="oauth-name" maxlength="80" placeholder="Perf environment credentials" required>
+              <label for="oauth-token-url">Token URL</label>
+              <input id="oauth-token-url" type="url" maxlength="2048" placeholder="https://identity.example.internal/oauth/token" required>
+              <label for="oauth-grant-type">Grant type</label>
+              <select id="oauth-grant-type"><option value="client_credentials">Client credentials</option><option value="password">Password (deprecated)</option></select>
+              <label for="oauth-credential-store">Credential storage</label>
+              <select id="oauth-credential-store"><option value="keyring">Operating-system keyring</option><option value="encrypted">Encrypted database</option></select>
+              <p class="property-help">The keyring must be available to the worker under the same OS account. Database storage requires PULSECHECK_SECRET_KEY.</p>
+              <label for="oauth-client-auth">Client authentication</label>
+              <select id="oauth-client-auth"><option value="basic">HTTP Basic</option><option value="post">Request body</option></select>
+              <label for="oauth-scopes">Scopes (optional)</label>
+              <input id="oauth-scopes" maxlength="1000" placeholder="service.read service.write">
+              <label for="oauth-client-id">Client ID</label>
+              <input id="oauth-client-id" autocomplete="off">
+              <label for="oauth-client-secret">Client secret</label>
+              <input id="oauth-client-secret" type="password" autocomplete="new-password">
+              <div id="oauth-password-fields" hidden>
+                <label for="oauth-username">Username</label>
+                <input id="oauth-username" autocomplete="off">
+                <label for="oauth-password">Password</label>
+                <input id="oauth-password" type="password" autocomplete="new-password">
+              </div>
+              <div class="catalog-form-actions">
+                <button id="save-oauth" class="primary-button" type="submit">Save profile</button>
+                <button id="cancel-oauth-edit" class="secondary-button" type="button" hidden>Cancel edit</button>
+              </div>
+              <p id="oauth-message" class="library-message" role="status">Choose an available credential store before saving.</p>
+            </form>
+            <section class="panel catalog-list-panel">
+              <div class="panel-heading">
+                <div><p class="eyebrow">SAVED PROFILES</p><h2>OAuth profiles</h2></div>
+                <span id="oauth-count" class="run-count">0 profiles</span>
+              </div>
+              <div id="oauth-list" class="catalog-list" aria-live="polite"></div>
+            </section>
+          </div>
+        </section>
+
+        <section id="view-playwright" class="page-view" hidden>
+          <section class="notice" role="note">
+            <span class="notice-icon">i</span>
+            <p><strong>Functional browser/API tests</strong>
+              Playwright scripts are separate from k6/JMeter load runs. Browser recording
+              opens a browser on the machine running PulseCheck and only starts against an
+              allow-listed origin. Review generated scripts before running them; recorded
+              actions may include sensitive values you entered.
+            </p>
+          </section>
+          <div class="catalog-workspace playwright-workspace">
+            <section class="panel catalog-form">
+              <div class="panel-heading">
+                <div><p class="eyebrow">PLAYWRIGHT API DSL</p><h2>Generate an API test</h2></div>
+              </div>
+              <label for="playwright-environment">Environment</label>
+              <select id="playwright-environment" required>
+                <option value="">Select an allow-listed environment</option>
+              </select>
+              <label for="playwright-endpoint">Saved service endpoint</label>
+              <select id="playwright-endpoint" required>
+                <option value="">Select an endpoint</option>
+              </select>
+              <p class="property-help">Creates a downloadable Python APIRequestContext test. Optional bearer auth is read from <code>PULSECHECK_BEARER_TOKEN</code>; no saved OAuth secret is copied into the script.</p>
+              <button id="generate-playwright-api" class="primary-button" type="button">Generate API test</button>
+              <p id="playwright-api-message" class="library-message" role="status"></p>
+              <section id="playwright-api-result" class="playwright-result" hidden>
+                <div class="panel-heading">
+                  <h3 id="playwright-api-title">Generated API test</h3>
+                  <button id="download-playwright-api" class="secondary-button" type="button">Download .py</button>
+                </div>
+                <pre class="source-preview"><code id="playwright-api-source"></code></pre>
+              </section>
+            </section>
+            <form id="playwright-recording-form" class="panel catalog-form">
+              <div class="panel-heading">
+                <div><p class="eyebrow">BROWSER RECORDER</p><h2>Record a browser flow</h2></div>
+              </div>
+              <label for="playwright-recording-name">Script name</label>
+              <input id="playwright-recording-name" type="text" maxlength="48" pattern="[A-Za-z0-9][A-Za-z0-9_-]*" value="recorded-flow" required>
+              <label for="playwright-target-url">Initial target URL</label>
+              <input id="playwright-target-url" type="url" maxlength="2048" value="http://127.0.0.1:8080/health" required>
+              <p class="property-help">The browser opens on the PulseCheck host. Close it to finish writing the Python script. Install the Chromium browser once with <code>python -m playwright install chromium</code>.</p>
+              <button id="start-playwright-recording" class="primary-button" type="submit">Open recorder</button>
+              <p id="playwright-recording-message" class="library-message" role="status"></p>
+              <pre id="playwright-recording-log" class="source-preview" hidden></pre>
+            </form>
+          </div>
+        </section>
+
         <section id="view-engine-config" class="page-view" hidden>
           <section class="notice" role="note">
             <span class="notice-icon">i</span>
             <p><strong>Local runner configuration</strong>
               Enter absolute paths to the k6 and JMeter launchers on this machine.
-              These paths are used only to start the selected test engine; test targets
-              remain fixed to the local health endpoint.
+              These paths are used only to start the selected test engine. Run targets
+              are selected separately from the allow-listed environment profiles.
             </p>
           </section>
           <form id="engine-config-form" class="panel engine-config-panel">
@@ -271,10 +486,11 @@
         <section id="view-runs" class="page-view" hidden>
           <section class="notice" role="note">
             <span class="notice-icon">i</span>
-            <p><strong>Local-only test target</strong>
-              Runnable plans target <code>127.0.0.1:8080/health</code>. Maximum 3 virtual
-              users, 30 seconds, and 20 queued runs. No external targets or AWS runner
-              are configured. Environment profiles are reference metadata only. Custom files can be previewed; only approved local plans can run.
+            <p><strong>Allow-listed test targets</strong>
+              Select either the local health check or a configured service endpoint.
+              Every service origin must be allow-listed. Non-local and non-GET runs require confirmation.
+              Maximum <span id="run-limit-notice">50 virtual users and 300 seconds</span>,
+              and 20 queued runs. Custom files can be previewed; only approved plans can run.
               This app binds to loopback and has no user authentication yet.
             </p>
           </section>
@@ -293,17 +509,30 @@
             </div>
             <div class="fixed-field">
               <span class="field-icon">S</span>
-              <span><small>SCENARIO</small><strong>GET /health</strong><code>127.0.0.1:8080</code></span>
-              <span class="locked">FIXED</span>
+              <span><small>SCENARIO</small><strong id="selected-run-scenario">GET /health</strong><code id="selected-run-target">Select an environment</code></span>
+              <span class="locked">ALLOW-LISTED</span>
             </div>
-            <p class="property-help run-target-help">The selected profile does not change this target.</p>
+            <p class="property-help run-target-help">The selected profile's /health endpoint will be used for the run.</p>
+            <label for="run-endpoint">Service endpoint (optional)</label>
+            <select id="run-endpoint"><option value="">Local health check</option></select>
+            <label for="run-scenario">Saved multi-step scenario (optional)</label>
+            <select id="run-scenario"><option value="">None — run the selected test</option></select>
+            <div id="run-scenario-engine-field" hidden>
+              <label for="run-scenario-engine">Scenario engine</label>
+              <select id="run-scenario-engine">
+                <option value="k6">k6</option>
+                <option value="jmeter">Apache JMeter</option>
+              </select>
+            </div>
             <div class="form-row">
               <div>
                 <label for="virtual-users">Virtual users</label>
                 <select id="virtual-users" name="virtual_users">
                   <option value="1">1 user</option>
-                  <option value="2">2 users</option>
-                  <option value="3">3 users</option>
+                  <option value="5">5 users</option>
+                  <option value="10">10 users</option>
+                  <option value="25">25 users</option>
+                  <option value="50">50 users</option>
                 </select>
               </div>
               <div>
@@ -311,11 +540,62 @@
                 <select id="duration" name="duration_seconds">
                   <option value="5">5 seconds</option>
                   <option value="10" selected>10 seconds</option>
-                  <option value="15">15 seconds</option>
                   <option value="30">30 seconds</option>
+                  <option value="60">60 seconds</option>
+                  <option value="300">300 seconds</option>
                 </select>
               </div>
             </div>
+            <details id="load-settings" class="threshold-settings">
+              <summary><span>Load shape and think time</span><small id="load-summary">Steady</small></summary>
+              <p id="load-help" class="property-help">Stages are written as seconds:users. Users move evenly to each stage's target, starting from 0.</p>
+              <div class="threshold-grid">
+                <div class="threshold-field">
+                  <label for="load-shape">Shape</label>
+                  <select id="load-shape">
+                    <option value="steady">Steady load</option>
+                    <option value="ramp">Ramp up and down</option>
+                    <option value="step">Step up (stress)</option>
+                    <option value="spike">Spike</option>
+                    <option value="custom">Custom stages</option>
+                  </select>
+                </div>
+                <div class="threshold-field">
+                  <label for="think-time">Think time (ms)</label>
+                  <input id="think-time" type="number" min="100" max="10000" step="1" value="1000" required>
+                </div>
+              </div>
+              <div class="threshold-field load-stages-field">
+                <label for="load-stages">Stages</label>
+                <input id="load-stages" type="text" readonly placeholder="Steady load for the selected duration" aria-describedby="load-help">
+              </div>
+            </details>
+            <details id="threshold-settings" class="threshold-settings">
+              <summary><span>Pass/fail thresholds</span><small>Optional</small></summary>
+              <p id="threshold-help" class="property-help">Leave a field blank for no limit. Thresholds affect the quality gate, not execution status.</p>
+              <div class="threshold-grid">
+                <div class="threshold-field">
+                  <label for="threshold-p90">Maximum p90 latency (ms)</label>
+                  <input id="threshold-p90" type="number" min="0" max="1000000000" step="any" placeholder="No limit" aria-describedby="threshold-help">
+                </div>
+                <div class="threshold-field">
+                  <label for="threshold-p95">Maximum p95 latency (ms)</label>
+                  <input id="threshold-p95" type="number" min="0" max="1000000000" step="any" placeholder="No limit" aria-describedby="threshold-help">
+                </div>
+                <div class="threshold-field">
+                  <label for="threshold-p99">Maximum p99 latency (ms)</label>
+                  <input id="threshold-p99" type="number" min="0" max="1000000000" step="any" placeholder="No limit" aria-describedby="threshold-help">
+                </div>
+                <div class="threshold-field">
+                  <label for="threshold-error">Maximum error rate (%)</label>
+                  <input id="threshold-error" type="number" min="0" max="100" step="any" placeholder="No limit" aria-describedby="threshold-help">
+                </div>
+                <div class="threshold-field">
+                  <label for="threshold-throughput">Minimum throughput (requests/s)</label>
+                  <input id="threshold-throughput" type="number" min="0" max="1000000000" step="any" placeholder="No limit" aria-describedby="threshold-help">
+                </div>
+              </div>
+            </details>
             <button id="submit-button" class="primary-button" type="submit" disabled>Queue selected test <span>→</span></button>
             <p id="form-message" class="form-message" role="status">Select an approved plan from Test Explorer.</p>
           </form>
@@ -328,7 +608,7 @@
             <div id="run-empty" class="empty-state">
               <span class="empty-icon">↗</span>
               <strong>No run selected</strong>
-              <span>Queue a local check to see its status and metrics.</span>
+              <span>Queue a check on the selected environment to see its status and metrics.</span>
             </div>
             <div id="run-detail" class="run-detail" hidden>
               <div class="run-id-row"><span>RUN ID</span><code id="run-id"></code><strong id="run-status"></strong></div>
@@ -338,7 +618,9 @@
                 <div><small>Users</small><strong id="run-users"></strong></div>
                 <div><small>Duration</small><strong id="run-duration"></strong></div>
               </div>
+              <p class="run-message">Environment: <strong id="run-environment"></strong><br>Target: <code id="run-target"></code><br>Load: <strong id="run-load"></strong></p>
               <p id="run-message" class="run-message"></p>
+              <button id="cancel-run" class="secondary-button" type="button" hidden>Stop run</button>
               <div class="metric-grid">
                 <div><small>Requests</small><strong id="metric-requests">—</strong></div>
                 <div><small>Average response</small><strong id="metric-average">—</strong></div>
@@ -360,6 +642,91 @@
               <tbody id="run-history"><tr><td class="table-empty" colspan="6">No runs yet.</td></tr></tbody>
             </table>
           </div>
+          </section>
+        </section>
+
+        <section id="view-reporting" class="page-view" hidden>
+          <section class="notice" role="note">
+            <span class="notice-icon">i</span>
+            <p><strong>Run report</strong>
+              Reports show the latest 50 runs. New runs include one-second aggregated metrics and
+              quality gates; older runs retain their original aggregate metrics.
+            </p>
+          </section>
+          <section class="panel reporting-panel">
+            <div class="panel-heading">
+              <div><p class="eyebrow">PERFORMANCE REPORT</p><h2>Run insights</h2></div>
+              <button id="download-report" class="secondary-button" type="button" disabled>Download CSV</button>
+            </div>
+            <p id="report-empty" class="explorer-message">No runs yet. Run an approved test to build a report.</p>
+            <div id="report-content" hidden>
+              <div class="report-stat-grid">
+                <article><small>Completed runs</small><strong id="report-completed">0</strong></article>
+                <article><small>Total requests</small><strong id="report-requests">0</strong></article>
+                <article><small>Weighted mean latency</small><strong id="report-latency">—</strong></article>
+                <article><small>Request failure rate</small><strong id="report-failures">—</strong></article>
+              </div>
+              <div class="report-chart-grid">
+                <section class="report-chart-panel">
+                  <h3>Response time by run</h3>
+                  <p class="property-help">Last 12 completed runs · milliseconds</p>
+                  <div id="latency-chart" class="latency-chart"></div>
+                  <div class="chart-legend">
+                    <span><i class="legend-average"></i>Average</span>
+                    <span><i class="legend-p95"></i>p95</span>
+                  </div>
+                </section>
+                <section class="report-chart-panel">
+                  <h3>Request failures by run</h3>
+                  <p class="property-help">Failure rate for each completed run</p>
+                  <div id="failure-chart" class="failure-chart"></div>
+                </section>
+              </div>
+              <section class="report-chart-panel">
+                <h3>Compare runs</h3>
+                <p class="property-help">The baseline is your reference. The candidate is the run you are checking against it.</p>
+                <div class="compare-picker">
+                  <div class="compare-run">
+                    <label for="report-baseline">Baseline</label>
+                    <select id="report-baseline"></select>
+                    <p id="report-baseline-info" class="compare-info"></p>
+                  </div>
+                  <button id="report-swap" type="button" class="compare-swap" aria-label="Swap baseline and candidate" title="Swap">⇄</button>
+                  <div class="compare-run">
+                    <label for="report-candidate">Candidate</label>
+                    <select id="report-candidate"></select>
+                    <p id="report-candidate-info" class="compare-info"></p>
+                  </div>
+                </div>
+                <p id="report-compare-note" class="compare-note" role="status"></p>
+                <div class="table-wrap"><table class="compare-table"><thead><tr><th>METRIC</th><th>BASELINE</th><th>CANDIDATE</th><th>CHANGE</th></tr></thead><tbody id="report-comparison"></tbody></table></div>
+              </section>
+              <section class="report-chart-panel">
+                <h3>Selected run details</h3>
+                <p class="property-help">Pick one run to see its results, quality gate and errors.</p>
+                <div class="compare-run detail-picker">
+                  <label for="report-selected-run">Run</label>
+                  <select id="report-selected-run"></select>
+                  <p id="report-selected-info" class="compare-info"></p>
+                </div>
+                <dl id="report-detail-stats" class="detail-stats"></dl>
+                <div id="report-gate" class="compare-note"></div>
+                <div id="report-errors" class="compare-note"></div>
+                <h4 class="detail-heading">Second by second</h4>
+                <div class="table-wrap detail-series"><table class="compare-table"><thead><tr><th>ELAPSED</th><th>REQUESTS</th><th>FAILURES</th><th>AVERAGE</th><th>P95</th></tr></thead><tbody id="report-series"></tbody></table></div>
+              </section>
+              <div class="panel-heading report-table-heading">
+                <div><p class="eyebrow">RUN BREAKDOWN</p><h2>Recent run details</h2></div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>CREATED</th><th>ENVIRONMENT</th><th>TOOL</th><th>VUS</th><th>REQUESTS</th><th>REQ/S</th><th>AVG MS</th><th>P90 MS</th><th>P95 MS</th><th>P99 MS</th><th>FAILURE RATE</th><th>GATE</th><th>STATUS</th></tr>
+                  </thead>
+                  <tbody id="report-history"></tbody>
+                </table>
+              </div>
+            </div>
           </section>
         </section>
 

@@ -4,7 +4,9 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .k6_runner import (
     K6RunError,
@@ -12,9 +14,14 @@ from .k6_runner import (
     RunSettings,
     validate_settings,
 )
+from .process_tree import run_process
+from .target_policy import is_safe_service_path
+from .reporting import Sample, SampleCollector
+from .scenario_plan import token_environment, write_engine_plan
 
 
 _TEST_PLAN_PATH = Path(__file__).parent / "scripts" / "local-health-check.jmx"
+_SCENARIO_PLAN_PATH = Path(__file__).parent / "engine_scripts" / "scenario.jmx"
 
 
 class JMeterRunError(RuntimeError):
@@ -52,6 +59,21 @@ def build_command(
     test_plan_path = test_plan_path or _TEST_PLAN_PATH
     if not test_plan_path.is_file():
         raise JMeterRunError(f"The JMeter test plan is missing: {test_plan_path}")
+    try:
+        target = urlsplit(settings.target_url)
+        target_port = target.port or (443 if target.scheme == "https" else 80)
+    except ValueError as error:
+        raise JMeterRunError("The selected target URL is invalid.") from error
+    if (
+        target.scheme not in {"http", "https"}
+        or not target.hostname
+        or target.username is not None
+        or target.password is not None
+        or not is_safe_service_path(target.path)
+        or target.query
+        or target.fragment
+    ):
+        raise JMeterRunError("The selected HTTP(S) target URL is invalid.")
     return [
         executable,
         "-n",
@@ -63,12 +85,22 @@ def build_command(
         str(log_path),
         f"-JTHREADS={settings.virtual_users}",
         f"-JDURATION={settings.duration_seconds}",
+        f"-JTARGET_PROTOCOL={target.scheme}",
+        f"-JTARGET_HOST={target.hostname}",
+        f"-JTARGET_PORT={target_port}",
+        f"-JTARGET_PATH={target.path}",
+        f"-JHTTP_METHOD={settings.http_method}",
+        f"-JTHINK_TIME_MS={settings.think_time_ms}",
+        "-JSTAGES=" + "/".join(f"{seconds}:{users}" for seconds, users in settings.stages),
         "-Jjmeter.save.saveservice.output_format=csv",
         "-Jjmeter.save.saveservice.print_field_names=true",
+        "-Jjmeter.save.saveservice.timestamp_format=ms",
+        "-Jjmeter.save.saveservice.timestamp=true",
+        "-Jjmeter.save.saveservice.response_code=true",
     ]
 
 
-def parse_jtl(content: str) -> RunMetrics:
+def parse_jtl(content: str, duration_seconds: int | None = None) -> RunMetrics:
     try:
         reader = csv.DictReader(content.splitlines())
         if reader.fieldnames is None or not {"elapsed", "success"}.issubset(
@@ -80,6 +112,9 @@ def parse_jtl(content: str) -> RunMetrics:
 
         elapsed_times: list[float] = []
         failures = 0
+        collector = SampleCollector()
+        if duration_seconds is not None and not {"timeStamp", "responseCode"}.issubset(reader.fieldnames):
+            raise JMeterRunError("JMeter results are missing timestamp or response-code columns.")
         for row in reader:
             elapsed_text = row.get("elapsed")
             success_text = row.get("success")
@@ -102,6 +137,17 @@ def parse_jtl(content: str) -> RunMetrics:
                 )
             elapsed_times.append(elapsed)
             failures += normalized_success == "false"
+            if duration_seconds is not None:
+                try:
+                    timestamp = float(row["timeStamp"]) + elapsed
+                    status = row["responseCode"]
+                    if status != "check_failed" and not (
+                        status.isascii() and status.isdigit() and len(status) == 3
+                    ):
+                        status = "network/other"
+                    collector.add(Sample(timestamp, elapsed, normalized_success == "true", status))
+                except (KeyError, TypeError, ValueError) as error:
+                    raise JMeterRunError("JMeter results contain an invalid sample.") from error
     except csv.Error as error:
         raise JMeterRunError(f"Could not parse JMeter CSV results: {error}") from error
 
@@ -115,6 +161,7 @@ def parse_jtl(content: str) -> RunMetrics:
         avg_response_time_ms=sum(elapsed_times) / len(elapsed_times),
         p95_response_time_ms=elapsed_times[p95_index],
         failed_request_rate=failures / len(elapsed_times),
+        details=collector.summarize(duration_seconds) if duration_seconds is not None else None,
     )
 
 
@@ -129,16 +176,31 @@ def _subprocess_command(command: list[str]) -> list[str]:
     return command
 
 
+def _failure_detail(result: subprocess.CompletedProcess[str], settings: RunSettings) -> str:
+    detail = "\n".join(
+        part.strip()
+        for part in (result.stderr, result.stdout)
+        if part.strip()
+    )[-4_000:]
+    for token in (settings.access_token, *settings.access_tokens):
+        if token:
+            detail = detail.replace(token, "[redacted]")
+    return detail
+
+
 def run_jmeter(
     settings: RunSettings,
     test_plan_path: Path | None = None,
     executable_path: str | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> RunMetrics:
     try:
         validate_settings(settings)
     except K6RunError as error:
         raise JMeterRunError(str(error)) from error
     executable = find_jmeter_executable(executable_path)
+    if settings.scenario is not None:
+        test_plan_path = _SCENARIO_PLAN_PATH
 
     try:
         with tempfile.TemporaryDirectory(prefix="pulsecheck-jmeter-") as directory:
@@ -151,26 +213,32 @@ def run_jmeter(
                 log_path,
                 test_plan_path,
             )
-            result = subprocess.run(
+            if settings.scenario is not None:
+                plan_path = Path(directory) / "plan.json"
+                write_engine_plan(plan_path, settings.scenario)
+                command += [
+                    f"-JSCENARIO_FILE={plan_path}",
+                    f"-JSTEPS={len(settings.scenario['steps'])}",
+                ]
+            result = run_process(
                 _subprocess_command(command),
-                capture_output=True,
-                text=True,
                 timeout=settings.duration_seconds + 30,
-                check=False,
-                creationflags=(
-                    subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-                ),
+                cancel_event=cancel_event,
+                env={
+                    **os.environ,
+                    "PULSECHECK_REQUEST_BODY": settings.request_body or "",
+                    "PULSECHECK_AUTHORIZATION": (
+                        f"Bearer {settings.access_token}"
+                        if settings.access_token
+                        else ""
+                    ),
+                    **token_environment(settings.access_tokens),
+                },
             )
             if result.returncode != 0:
-                detail = "\n".join(
-                    part.strip()
-                    for part in (result.stderr, result.stdout)
-                    if part.strip()
-                )[-4_000:]
                 message = f"JMeter exited with code {result.returncode}."
-                if detail:
-                    message = f"{message} {detail}"
-                raise JMeterRunError(message)
+                detail = _failure_detail(result, settings)
+                raise JMeterRunError(f"{message} {detail}" if detail else message)
 
             try:
                 content = results_path.read_text(encoding="utf-8-sig")
@@ -182,7 +250,7 @@ def run_jmeter(
                 raise JMeterRunError(
                     f"Could not read JMeter results: {error}"
                 ) from error
-            return parse_jtl(content)
+            return parse_jtl(content, settings.duration_seconds)
     except subprocess.TimeoutExpired as error:
         raise JMeterRunError(
             f"JMeter did not finish within {settings.duration_seconds + 30} seconds."

@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">
+  <hashTree>
+    <TestPlan guiclass="TestPlanGui" testclass="TestPlan" testname="PulseCheck Saved Scenario">
+      <boolProp name="TestPlan.serialize_threadgroups">false</boolProp>
+      <elementProp name="TestPlan.user_defined_variables" elementType="Arguments" guiclass="ArgumentsPanel" testclass="Arguments" testname="User Defined Variables">
+        <collectionProp name="Arguments.arguments"/>
+      </elementProp>
+    </TestPlan>
+    <hashTree>
+      <SetupThreadGroup guiclass="SetupThreadGroupGui" testclass="SetupThreadGroup" testname="Load scenario">
+        <stringProp name="ThreadGroup.num_threads">1</stringProp>
+        <intProp name="ThreadGroup.ramp_time">0</intProp>
+        <stringProp name="ThreadGroup.on_sample_error">stoptest</stringProp>
+        <elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController" testname="Loop Controller">
+          <stringProp name="LoopController.loops">1</stringProp>
+          <boolProp name="LoopController.continue_forever">false</boolProp>
+        </elementProp>
+      </SetupThreadGroup>
+      <hashTree>
+        <JSR223Sampler guiclass="TestBeanGUI" testclass="JSR223Sampler" testname="Read scenario">
+          <stringProp name="scriptLanguage">groovy</stringProp>
+          <stringProp name="cacheKey">true</stringProp>
+          <stringProp name="script">import groovy.json.JsonSlurperClassic
+import java.util.concurrent.atomic.AtomicLong
+
+// The classic slurper builds plain maps, which every user thread can safely read.
+props.put("PULSECHECK_PLAN", new JsonSlurperClassic().parse(new File(props.getProperty("SCENARIO_FILE")), "UTF-8"))
+props.put("PULSECHECK_ROW", new AtomicLong())
+props.setProperty("PULSECHECK_START", String.valueOf(System.currentTimeMillis()))
+SampleResult.setIgnore()</stringProp>
+        </JSR223Sampler>
+        <hashTree/>
+      </hashTree>
+      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Saved scenario">
+        <stringProp name="ThreadGroup.num_threads">${__P(THREADS,1)}</stringProp>
+        <intProp name="ThreadGroup.ramp_time">0</intProp>
+        <stringProp name="ThreadGroup.duration">${__P(DURATION,5)}</stringProp>
+        <longProp name="ThreadGroup.delay">0</longProp>
+        <boolProp name="ThreadGroup.same_user_on_next_iteration">false</boolProp>
+        <boolProp name="ThreadGroup.scheduler">true</boolProp>
+        <stringProp name="ThreadGroup.on_sample_error">startnextloop</stringProp>
+        <elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController" testname="Loop Controller">
+          <intProp name="LoopController.loops">-1</intProp>
+          <boolProp name="LoopController.continue_forever">false</boolProp>
+        </elementProp>
+      </ThreadGroup>
+      <hashTree>
+        <CookieManager guiclass="CookiePanel" testclass="CookieManager" testname="Cookies for one iteration">
+          <collectionProp name="CookieManager.cookies"/>
+          <boolProp name="CookieManager.clearEachIteration">true</boolProp>
+          <boolProp name="CookieManager.controlledByThreadGroup">false</boolProp>
+        </CookieManager>
+        <hashTree/>
+        <JSR223Sampler guiclass="TestBeanGUI" testclass="JSR223Sampler" testname="Load stage gate">
+          <stringProp name="scriptLanguage">beanshell</stringProp>
+          <stringProp name="cacheKey">true</stringProp>
+          <stringProp name="script">// Holds this user back until the load stages call for it, then starts a fresh iteration.
+String spec = props.getProperty("STAGES", "");
+SampleResult.setIgnore();
+vars.put("ps_step", "0");
+while (spec.length() > 0) {
+    long elapsed = System.currentTimeMillis() - Long.parseLong(props.getProperty("PULSECHECK_START"));
+    long stageStart = 0;
+    long previous = 0;
+    double target = -1;
+    for (String stage : spec.split("/")) {
+        String[] parts = stage.split(":");
+        long span = Long.parseLong(parts[0]) * 1000;
+        long users = Long.parseLong(parts[1]);
+        if (target &lt; 0 &amp;&amp; elapsed &lt; stageStart + span) {
+            target = previous + (users - previous) * (double) (elapsed - stageStart) / span;
+        }
+        stageStart += span;
+        previous = users;
+    }
+    if (target &lt; 0) {
+        ctx.getThread().stop();
+        break;
+    }
+    if (ctx.getThreadNum() + 1 &lt;= target) {
+        break;
+    }
+    Thread.sleep(100);
+}</stringProp>
+        </JSR223Sampler>
+        <hashTree/>
+        <LoopController guiclass="LoopControlPanel" testclass="LoopController" testname="Scenario steps">
+          <stringProp name="LoopController.loops">${__P(STEPS,1)}</stringProp>
+          <boolProp name="LoopController.continue_forever">true</boolProp>
+        </LoopController>
+        <hashTree>
+          <JSR223Sampler guiclass="TestBeanGUI" testclass="JSR223Sampler" testname="Prepare step">
+            <stringProp name="scriptLanguage">groovy</stringProp>
+            <stringProp name="cacheKey">true</stringProp>
+            <stringProp name="script">import groovy.json.JsonOutput
+
+def plan = props.get("PULSECHECK_PLAN")
+int index = vars.get("ps_step").toInteger()
+def step = plan.steps[index]
+if (index == 0) {
+    def values = new HashMap(plan.variables)
+    if (plan.data) {
+        long row = props.get("PULSECHECK_ROW").getAndIncrement()
+        values.putAll(plan.data[(int) (row % plan.data.size())])
+    }
+    vars.putObject("ps_values", values)
+}
+def values = vars.getObject("ps_values")
+def reference = /\{\{([A-Za-z_][A-Za-z0-9_]{0,63})\}\}/
+def render = { String text ->
+    text.replaceAll(reference) { match, name -> values.containsKey(name) ? String.valueOf(values[name]) : match }
+}
+def renderBody
+renderBody = { value ->
+    if (value instanceof String) {
+        def whole = value =~ reference
+        return whole.matches() &amp;&amp; values.containsKey(whole.group(1)) ? values[whole.group(1)] : render(value)
+    }
+    if (value instanceof List) return value.collect { renderBody(it) }
+    if (value instanceof Map) return value.collectEntries { key, item -> [(key): renderBody(item)] }
+    return value
+}
+// Matches JavaScript's encodeURIComponent.
+def encode = { String text ->
+    text.getBytes("UTF-8").collect { octet ->
+        char c = (char) (octet &amp; 0xff)
+        (c &lt; 128 &amp;&amp; (Character.isLetterOrDigit(c) || "-_.!~*'()".indexOf((int) c) >= 0)) ?
+            String.valueOf(c) : String.format("%%%02X", octet &amp; 0xff)
+    }.join("")
+}
+def unsafe = { String text -> text.toCharArray().any { it &lt; (char) 32 || it == (char) 127 } }
+
+try {
+    String url = step.url
+    if (step.path_suffix) {
+        url = url.replaceAll('/$', '') + step.path_suffix.split("/", -1).collect { segment ->
+            if (!segment.contains("{{")) return segment
+            String value = render(segment)
+            if (value in ["", ".", ".."] || value.contains("/") || value.contains("\\") || unsafe(value)) {
+                throw new IllegalArgumentException("Unsafe path value.")
+            }
+            return encode(value)
+        }.join("/")
+    }
+    def headers = new TreeMap(String.CASE_INSENSITIVE_ORDER)
+    String body = ""
+    if (step.body != null) {
+        body = JsonOutput.toJson(renderBody(step.body))
+        headers.put("Content-Type", "application/json")
+    }
+    step.headers.each { name, template ->
+        String value = render(template)
+        if (unsafe(value)) throw new IllegalArgumentException("Unsafe header value.")
+        headers.put(name, value)
+    }
+    if (step.token != null) {
+        headers.put("Authorization", System.getenv("PULSECHECK_TOKEN_" + step.token))
+    }
+    def target = new URI(url)
+    vars.put("ps_protocol", target.scheme)
+    vars.put("ps_host", target.host)
+    vars.put("ps_port", String.valueOf(target.port > 0 ? target.port : (target.scheme == "https" ? 443 : 80)))
+    vars.put("ps_path", target.rawPath ?: "/")
+    vars.put("ps_method", step.method)
+    vars.put("ps_name", step.name)
+    vars.put("ps_body", body)
+    vars.putObject("ps_headers", headers)
+    SampleResult.setIgnore()
+} catch (IllegalArgumentException error) {
+    SampleResult.setSampleLabel(step.name)
+    SampleResult.setResponseCode("check_failed")
+    SampleResult.setSuccessful(false)
+    Thread.sleep(props.getProperty("THINK_TIME_MS", "1000").toLong())
+}</stringProp>
+          </JSR223Sampler>
+          <hashTree/>
+          <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="${ps_name}">
+            <intProp name="HTTPSampler.connect_timeout">10000</intProp>
+            <intProp name="HTTPSampler.response_timeout">10000</intProp>
+            <stringProp name="HTTPSampler.domain">${ps_host}</stringProp>
+            <stringProp name="HTTPSampler.port">${ps_port}</stringProp>
+            <stringProp name="HTTPSampler.protocol">${ps_protocol}</stringProp>
+            <stringProp name="HTTPSampler.path">${ps_path}</stringProp>
+            <stringProp name="HTTPSampler.method">${ps_method}</stringProp>
+            <boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+            <boolProp name="HTTPSampler.auto_redirects">false</boolProp>
+            <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+            <boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+            <elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments" testname="User Defined Variables">
+              <collectionProp name="Arguments.arguments">
+                <elementProp name="" elementType="HTTPArgument">
+                  <boolProp name="HTTPArgument.always_encode">false</boolProp>
+                  <stringProp name="Argument.value">${ps_body}</stringProp>
+                  <stringProp name="Argument.metadata">=</stringProp>
+                </elementProp>
+              </collectionProp>
+            </elementProp>
+          </HTTPSamplerProxy>
+          <hashTree>
+            <ConstantTimer guiclass="ConstantTimerGui" testclass="ConstantTimer" testname="Think time">
+              <stringProp name="ConstantTimer.delay">${__P(THINK_TIME_MS,1000)}</stringProp>
+            </ConstantTimer>
+            <hashTree/>
+            <JSR223PreProcessor guiclass="TestBeanGUI" testclass="JSR223PreProcessor" testname="Set headers">
+              <stringProp name="scriptLanguage">groovy</stringProp>
+              <stringProp name="cacheKey">true</stringProp>
+              <stringProp name="script">import org.apache.jmeter.protocol.http.control.Header
+import org.apache.jmeter.protocol.http.control.HeaderManager
+
+def manager = new HeaderManager()
+manager.setName("Step headers")
+vars.getObject("ps_headers").each { name, value -> manager.add(new Header(name, value)) }
+sampler.setHeaderManager(manager)</stringProp>
+            </JSR223PreProcessor>
+            <hashTree/>
+            <JSR223PostProcessor guiclass="TestBeanGUI" testclass="JSR223PostProcessor" testname="Check and extract">
+              <stringProp name="scriptLanguage">groovy</stringProp>
+              <stringProp name="cacheKey">true</stringProp>
+              <stringProp name="script">import groovy.json.JsonSlurper
+
+int index = vars.get("ps_step").toInteger()
+def step = props.get("PULSECHECK_PLAN").steps[index]
+def values = vars.getObject("ps_values")
+vars.put("ps_step", String.valueOf(index + 1))
+
+String code = prev.getResponseCode()
+int status = code.isInteger() ? code.toInteger() : 0
+boolean expected = step.expect_status == null ? status >= 200 &amp;&amp; status &lt; 300 : status == step.expect_status
+if (!expected) {
+    prev.setSuccessful(false)
+    return
+}
+try {
+    String responseText = prev.getResponseDataAsString()
+    if (step.expect_text != null &amp;&amp; !responseText.contains(step.expect_text)) {
+        throw new IllegalStateException("Expected text not found.")
+    }
+    step.extract.each { extraction ->
+        def value
+        if (extraction.source == "header") {
+            def found = prev.getResponseHeaders().readLines().findResults { line ->
+                int colon = line.indexOf(':')
+                colon > 0 &amp;&amp; line.substring(0, colon).equalsIgnoreCase(extraction.selector) ?
+                    line.substring(colon + 1).trim() : null
+            }
+            value = found ? found.join(", ") : null
+        } else {
+            value = new JsonSlurper().parseText(responseText)
+            (extraction.selector =~ /\.([A-Za-z_][A-Za-z0-9_]*)|\[([0-9]+)\]/).each { match, key, position ->
+                if (key != null) {
+                    if (!(value instanceof Map) || !value.containsKey(key)) throw new IllegalStateException("Value not found.")
+                    value = value[key]
+                } else {
+                    if (!(value instanceof List) || position.toInteger() >= value.size()) throw new IllegalStateException("Value not found.")
+                    value = value[position.toInteger()]
+                }
+            }
+        }
+        boolean usable = value instanceof String || value instanceof Boolean ||
+            (value instanceof Number &amp;&amp; Math.abs(value.doubleValue()) &lt;= 9007199254740991d)
+        if (!usable || String.valueOf(value).length() > 4096) throw new IllegalStateException("Value is not usable.")
+        values.put(extraction.name, value)
+    }
+    prev.setSuccessful(true)
+} catch (Exception error) {
+    prev.setResponseCode("check_failed")
+    prev.setSuccessful(false)
+}</stringProp>
+            </JSR223PostProcessor>
+            <hashTree/>
+          </hashTree>
+        </hashTree>
+      </hashTree>
+    </hashTree>
+  </hashTree>
+</jmeterTestPlan>

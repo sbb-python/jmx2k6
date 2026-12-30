@@ -60,7 +60,7 @@ class PlanBuilderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PlanExportRequest(
                 name="Too many users",
-                virtual_users=4,
+                virtual_users=51,
                 duration_seconds=5,
                 timer_delay_ms=1000,
                 expected_status_code=200,

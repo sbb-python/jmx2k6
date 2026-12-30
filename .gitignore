@@ -13,6 +13,8 @@ dist/
 pulsecheck.db
 pulsecheck.db-shm
 pulsecheck.db-wal
+recordings/
+.jmeter-runs/
 *.log
 *.jtl
 ~$*

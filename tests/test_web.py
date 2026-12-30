@@ -1,13 +1,15 @@
 import asyncio
+import os
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 import unittest
 from typing import Any
 from xml.etree import ElementTree
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from httpx import ASGITransport, AsyncClient
+from cryptography.fernet import Fernet
 from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.engine import URL
@@ -15,7 +17,9 @@ from sqlalchemy.engine import URL
 from pulsecheck.config import Settings
 from pulsecheck.dispatcher import dispatch_outbox_once
 from pulsecheck.k6_runner import RunMetrics
-from pulsecheck.models import OutboxMessage
+from pulsecheck.models import OAuthProfile, OutboxMessage, RunRecord
+from pulsecheck.playwright_integration import RecordingSession
+from pulsecheck.target_policy import LOCAL_TARGET_ORIGINS
 from pulsecheck.web import create_app
 
 
@@ -43,6 +47,12 @@ class FastApiTests(unittest.IsolatedAsyncioTestCase):
             database_url="sqlite+aiosqlite://",
             redis_url="redis://127.0.0.1:6379/0",
             max_pending_runs=2,
+            allowed_target_origins=(
+                *LOCAL_TARGET_ORIGINS,
+                "https://perf03.example.internal:443",
+                "http://perf06.example.internal:80",
+                "https://perf06.example.internal:443",
+            ),
         )
         self.app = create_app(
             self.settings,
@@ -70,31 +80,297 @@ class FastApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('data-view-target="explorer"', page.text)
         self.assertIn('data-view-target="designer"', page.text)
         self.assertIn('data-view-target="environments"', page.text)
+        self.assertIn('data-view-target="services"', page.text)
+        self.assertIn('data-view-target="oauth"', page.text)
+        self.assertIn('data-view-target="playwright"', page.text)
         self.assertIn('data-view-target="engine-config"', page.text)
         self.assertIn('data-view-target="runs"', page.text)
+        self.assertIn('data-view-target="reporting"', page.text)
+        self.assertIn('id="view-reporting"', page.text)
+        self.assertIn('id="download-report"', page.text)
         self.assertLess(page.text.index('id="view-explorer"'), page.text.index('id="view-designer"'))
         self.assertLess(page.text.index('id="view-designer"'), page.text.index('id="view-runs"'))
         self.assertIn('id="environment-select"', page.text)
         self.assertIn('id="environment-select" name="environment_profile" required', page.text)
+        self.assertIn('id="run-endpoint"', page.text)
+        self.assertIn('id="view-services"', page.text)
+        self.assertIn('id="view-oauth"', page.text)
+        self.assertIn('id="convert-to-k6"', page.text)
+        self.assertIn('id="conversion-result"', page.text)
         self.assertLess(page.text.index('id="environment-select"'), page.text.index('class="panel test-explorer-panel"'))
         self.assertIn('id="k6-executable-path"', page.text)
         self.assertIn('id="jmeter-executable-path"', page.text)
-        self.assertIn("Environment profiles are reference metadata only", page.text)
+        self.assertIn("Only origins configured in PULSECHECK_ALLOWED_TARGETS", page.text)
         self.assertIn('role="tree"', page.text)
         self.assertIn('id="tests-directory"', page.text)
         self.assertEqual(health.json(), {"status": "UP"})
         self.assertEqual(stylesheet.status_code, 200)
         self.assertEqual(script.status_code, 200)
 
+    async def test_thresholds_are_validated_and_snapshotted(self) -> None:
+        payload = {
+            "tool": "k6", "virtual_users": 1, "duration_seconds": 5,
+            "thresholds": {"max_p99_ms": 400, "max_error_rate": 0.005},
+        }
+        created = await self.client.post("/api/v1/runs", json=payload)
+        self.assertEqual(created.status_code, 202, created.text)
+        self.assertEqual(created.json()["thresholds"]["max_p99_ms"], 400)
+        fetched = await self.client.get(f"/api/v1/runs/{created.json()['id']}")
+        self.assertEqual(fetched.json()["thresholds"]["max_error_rate"], 0.005)
+        payload["thresholds"]["max_error_rate"] = 1.1
+        self.assertEqual((await self.client.post("/api/v1/runs", json=payload)).status_code, 422)
+
+    async def test_cancel_run_states(self) -> None:
+        payload = {"tool": "k6", "virtual_users": 1, "duration_seconds": 5}
+        run_id = (await self.client.post("/api/v1/runs", json=payload)).json()["id"]
+        url = f"/api/v1/runs/{run_id}/cancel"
+        for _ in range(2):
+            cancelled = await self.client.post(url)
+            self.assertEqual(cancelled.status_code, 200, cancelled.text)
+            self.assertEqual(cancelled.json()["status"], "CANCELLED")
+        async with self.app.state.session_factory() as session, session.begin():
+            (await session.get(RunRecord, run_id)).status = "COMPLETED"
+        self.assertEqual((await self.client.post(url)).status_code, 409)
+        missing = await self.client.post("/api/v1/runs/missing/cancel")
+        self.assertEqual(missing.status_code, 404)
+
+    async def test_client_credentials_keyring_profile_is_write_only(self) -> None:
+        backend = Mock()
+        payload = {
+            "name": "client profile",
+            "token_url": "https://perf03.example.internal/oauth/token",
+            "grant_type": "client_credentials",
+            "credential_store": "keyring",
+            "client_id": "test-client",
+            "client_secret": "synthetic-secret",
+        }
+        with patch("pulsecheck.credential_vault._os_keyring", return_value=backend):
+            created = await self.client.post("/api/v1/oauth-profiles", json=payload)
+            self.assertEqual(created.status_code, 201, created.text)
+            self.assertNotIn("synthetic-secret", created.text)
+            self.assertEqual(created.json()["grant_type"], "client_credentials")
+            self.assertEqual(created.json()["credential_store"], "keyring")
+            async with self.app.state.session_factory() as session:
+                profile = await session.get(OAuthProfile, created.json()["id"])
+                self.assertTrue(profile.credentials_encrypted.startswith("keyring:"))
+                self.assertNotIn("synthetic-secret", profile.credentials_encrypted)
+            deleted = await self.client.delete(f"/api/v1/oauth-profiles/{created.json()['id']}")
+            self.assertEqual(deleted.status_code, 204)
+        backend.set_password.assert_called_once()
+        backend.delete_password.assert_called_once()
+
+    async def test_active_run_prevents_replacing_or_deleting_keyring_credentials(self) -> None:
+        backend = Mock()
+        payload = {
+            "name": "active client",
+            "token_url": "https://perf03.example.internal/oauth/token",
+            "grant_type": "client_credentials",
+            "credential_store": "keyring",
+            "client_id": "test-client",
+            "client_secret": "synthetic-secret",
+        }
+        with patch("pulsecheck.credential_vault._os_keyring", return_value=backend):
+            profile = await self.client.post("/api/v1/oauth-profiles", json=payload)
+            self.assertEqual(profile.status_code, 201, profile.text)
+            run = await self.client.post("/api/v1/runs", json={
+                "tool": "k6", "virtual_users": 1, "duration_seconds": 5,
+            })
+            self.assertEqual(run.status_code, 202, run.text)
+            async with self.app.state.session_factory() as session:
+                record = await session.get(RunRecord, run.json()["id"])
+                record.oauth_profile_id = profile.json()["id"]
+                await session.commit()
+            updated = await self.client.put(
+                f"/api/v1/oauth-profiles/{profile.json()['id']}", json=payload,
+            )
+            deleted = await self.client.delete(f"/api/v1/oauth-profiles/{profile.json()['id']}")
+            self.assertEqual(updated.status_code, 409, updated.text)
+            self.assertEqual(deleted.status_code, 409, deleted.text)
+        backend.delete_password.assert_not_called()
+
     async def test_config_exposes_fixed_local_profile(self) -> None:
         response = await self.client.get("/api/v1/config")
         self.assertEqual(response.status_code, 200)
         config = response.json()
 
-        self.assertEqual(config["target_description"], "GET 127.0.0.1:8080/health")
+        self.assertEqual(
+            config["target_description"],
+            "GET /health on the selected allow-listed environment",
+        )
         self.assertEqual(config["tools"], ["k6", "jmeter"])
-        self.assertEqual(config["max_virtual_users"], 3)
-        self.assertEqual(config["max_duration_seconds"], 30)
+        self.assertEqual(config["max_virtual_users"], 50)
+        self.assertEqual(config["max_duration_seconds"], 300)
+
+    async def test_scenario_definitions_are_saved_and_validate_endpoints(self) -> None:
+        environment = await self.client.post(
+            "/api/v1/environments",
+            json={"name": "local", "base_url": "http://127.0.0.1:8080"},
+        )
+        self.assertEqual(environment.status_code, 201, environment.text)
+        service = await self.client.post(
+            "/api/v1/services",
+            json={
+                "name": "Orders",
+                "base_urls": [{
+                    "environment_id": environment.json()["id"],
+                    "base_url": "http://127.0.0.1:8080",
+                }],
+            },
+        )
+        self.assertEqual(service.status_code, 201, service.text)
+        endpoint = await self.client.post(
+            f"/api/v1/services/{service.json()['id']}/endpoints",
+            json={"name": "Order", "path": "/orders", "method": "GET"},
+        )
+        self.assertEqual(endpoint.status_code, 201, endpoint.text)
+        payload = {
+            "name": "Order flow",
+            "steps": [{
+                "endpoint_id": endpoint.json()["id"],
+                "extract": [{"name": "order_id", "source": "json", "selector": "$.id"}],
+            }, {
+                "endpoint_id": endpoint.json()["id"],
+                "path_suffix": "/{{order_id}}",
+            }],
+        }
+        saved = await self.client.post("/api/v1/scenarios", json=payload)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        scenario_id = saved.json()["id"]
+        listed = await self.client.get("/api/v1/scenarios")
+        self.assertEqual(listed.json()[0]["steps"][1]["path_suffix"], "/{{order_id}}")
+        unsupported_run = await self.client.post(
+            "/api/v1/runs",
+            json={
+                "tool": "k6",
+                "scenario_id": scenario_id,
+                "virtual_users": 1,
+                "duration_seconds": 5,
+            },
+        )
+        self.assertEqual(unsupported_run.status_code, 422)
+        duplicate = await self.client.post("/api/v1/scenarios", json=payload)
+        self.assertEqual(duplicate.status_code, 409)
+        payload["name"] = "Updated flow"
+        updated = await self.client.put(f"/api/v1/scenarios/{scenario_id}", json=payload)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        payload["steps"][0]["endpoint_id"] = "missing"
+        invalid = await self.client.put(f"/api/v1/scenarios/{scenario_id}", json=payload)
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual((await self.client.delete(f"/api/v1/scenarios/{scenario_id}")).status_code, 204)
+        self.assertEqual((await self.client.get("/api/v1/scenarios")).json(), [])
+
+    async def test_saved_scenario_run_is_queued_with_its_plan(self) -> None:
+        environment = (await self.client.post(
+            "/api/v1/environments",
+            json={"name": "local", "base_url": "http://127.0.0.1:8080"},
+        )).json()
+        service = (await self.client.post("/api/v1/services", json={
+            "name": "Orders",
+            "base_urls": [{"environment_id": environment["id"], "base_url": "http://127.0.0.1:8080"}],
+        })).json()
+        endpoint = (await self.client.post(
+            f"/api/v1/services/{service['id']}/endpoints",
+            json={"name": "Create order", "path": "/orders", "method": "POST"},
+        )).json()
+        scenario = (await self.client.post("/api/v1/scenarios", json={
+            "name": "Order flow",
+            "data_csv": "product\n101\n",
+            "steps": [{
+                "endpoint_id": endpoint["id"], "body": {"product": "{{product}}"}, "expect_status": 201,
+            }],
+        })).json()
+        payload = {
+            "tool": "jmeter", "saved_scenario_id": scenario["id"],
+            "environment_id": environment["id"], "virtual_users": 1, "duration_seconds": 5,
+        }
+
+        unconfirmed = await self.client.post("/api/v1/runs", json=payload)
+        self.assertEqual(unconfirmed.status_code, 422, unconfirmed.text)
+        payload["confirm_non_get"] = True
+        created = await self.client.post("/api/v1/runs", json=payload)
+        self.assertEqual(created.status_code, 202, created.text)
+        self.assertEqual(created.json()["scenario_id"], "saved-scenario")
+        self.assertEqual(created.json()["endpoint_name"], "Order flow")
+        async with self.app.state.session_factory() as session:
+            plan = (await session.get(RunRecord, created.json()["id"])).scenario_plan
+        self.assertEqual(plan["data"], [{"product": "101"}])
+        self.assertEqual(plan["steps"][0]["url"], "http://127.0.0.1:8080/orders")
+
+    async def test_configured_run_ceilings_are_enforced_by_api(self) -> None:
+        settings = Settings(
+            database_url="sqlite+aiosqlite://",
+            max_virtual_users=4,
+            max_duration_seconds=6,
+        )
+        app = create_app(settings, queue_pool=FakeQueue(), create_schema=True)
+        async with app.router.lifespan_context(app):
+            async with AsyncClient(
+                transport=ASGITransport(app=app),
+                base_url="http://127.0.0.1",
+            ) as client:
+                config = await client.get("/api/v1/config")
+                rejected = await client.post(
+                    "/api/v1/runs",
+                    json={
+                        "tool": "k6",
+                        "virtual_users": 5,
+                        "duration_seconds": 5,
+                    },
+                )
+        self.assertEqual(config.json()["max_virtual_users"], 4)
+        self.assertEqual(config.json()["max_duration_seconds"], 6)
+        self.assertEqual(rejected.status_code, 422)
+
+    async def test_playwright_api_script_and_recording_routes(self) -> None:
+        script_response = await self.client.post(
+            "/api/v1/playwright/api-script",
+            json={
+                "target_url": "https://perf03.example.internal/v1/items",
+                "http_method": "POST",
+                "request_body": {"name": "sample"},
+            },
+        )
+        self.assertEqual(script_response.status_code, 200, script_response.text)
+        self.assertIn(
+            "playwright.sync_api",
+            script_response.json()["source"],
+        )
+        self.assertIn(
+            "PULSECHECK_BEARER_TOKEN",
+            script_response.json()["source"],
+        )
+        rejected_script = await self.client.post(
+            "/api/v1/playwright/api-script",
+            json={
+                "target_url": "https://unlisted.example.internal/v1/items",
+                "http_method": "GET",
+            },
+        )
+        self.assertEqual(rejected_script.status_code, 422)
+
+        recording = RecordingSession(
+            recording_id="recording-test",
+            file_name="test-flow.py",
+            script_path=Path("recordings/test-flow.py"),
+            log_path=Path("recordings/test-flow.log"),
+            process=Mock(),
+        )
+        recording.process.poll.return_value = None
+        with patch("pulsecheck.web.start_browser_recording", return_value=recording):
+            started = await self.client.post(
+                "/api/v1/playwright/recordings",
+                json={
+                    "name": "test-flow",
+                    "target_url": "https://perf03.example.internal/v1/items",
+                },
+            )
+        self.assertEqual(started.status_code, 202, started.text)
+        self.assertEqual(started.json()["status"], "RUNNING")
+        status_response = await self.client.get(
+            "/api/v1/playwright/recordings/recording-test"
+        )
+        self.assertEqual(status_response.status_code, 200)
+        self.assertEqual(status_response.json()["file_name"], "test-flow.py")
 
     async def test_engine_executable_paths_can_be_set_validated_and_cleared(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -186,7 +462,17 @@ class FastApiTests(unittest.IsolatedAsyncioTestCase):
                 str(jmeter_path.resolve()),
             )
 
-    async def test_environment_profiles_are_editable_metadata_only(self) -> None:
+    async def test_environment_profiles_are_allow_listed_run_targets(self) -> None:
+        rejected = await self.client.post(
+            "/api/v1/environments",
+            json={
+                "name": "not-configured",
+                "base_url": "https://not-configured.example.internal",
+                "description": "",
+            },
+        )
+        self.assertEqual(rejected.status_code, 422)
+
         created = await self.client.post(
             "/api/v1/environments",
             json={
@@ -200,6 +486,8 @@ class FastApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(profile["name"], "perf03")
         self.assertEqual(profile["base_url"], "https://perf03.example.internal")
         self.assertEqual(profile["description"], "Performance environment")
+        self.assertTrue(profile["allowed_to_run"])
+        self.assertTrue(profile["requires_confirmation"])
 
         duplicate = await self.client.post(
             "/api/v1/environments",
@@ -246,8 +534,14 @@ class FastApiTests(unittest.IsolatedAsyncioTestCase):
                 "environment_id": profile["id"],
             },
         )
-        self.assertEqual(run_with_profile_as_target.status_code, 422)
-        self.assertEqual(self.queue.jobs, [])
+        self.assertEqual(run_with_profile_as_target.status_code, 202)
+        run = run_with_profile_as_target.json()
+        self.assertEqual(run["environment_id"], profile["id"])
+        self.assertEqual(run["environment_name"], "perf06")
+        self.assertEqual(
+            run["target_url"],
+            "http://perf06.example.internal/health",
+        )
 
         deleted = await self.client.delete(
             f"/api/v1/environments/{profile['id']}"
@@ -262,7 +556,14 @@ class FastApiTests(unittest.IsolatedAsyncioTestCase):
                 "sqlite+aiosqlite",
                 database=str(Path(temp_dir) / "profiles.db"),
             ).render_as_string(hide_password=False)
-            settings = Settings(database_url=database_url, redis_url=None)
+            settings = Settings(
+                database_url=database_url,
+                redis_url=None,
+                allowed_target_origins=(
+                    *LOCAL_TARGET_ORIGINS,
+                    "https://perf06.example.internal:443",
+                ),
+            )
             first_app = create_app(settings, create_schema=True)
 
             async with first_app.router.lifespan_context(first_app):
@@ -352,6 +653,31 @@ class FastApiTests(unittest.IsolatedAsyncioTestCase):
         preview = await self.client.get(f"/api/v1/tests/{k6_test['id']}")
         self.assertEqual(preview.status_code, 200)
         self.assertIn("127.0.0.1", preview.json()["source"])
+
+        jmeter_test = next(test for test in tests if test["path"] == "local-health-check.jmx")
+        conversion = await self.client.post(
+            "/api/v1/tests/convert-to-k6",
+            json={"test_id": jmeter_test["id"]},
+        )
+        self.assertEqual(conversion.status_code, 200, conversion.text)
+        self.assertEqual(conversion.json()["file_name"], "local-health-check-k6.js")
+        self.assertIn(
+            'http.get("http://127.0.0.1:8080/health"',
+            conversion.json()["source"],
+        )
+        self.assertEqual(conversion.json()["converted_samplers"], 1)
+        self.assertEqual(
+            conversion.json()["warnings"],
+            [
+                "A response assertion was not translated; generated code checks for HTTP 200."
+            ],
+        )
+
+        rejected_conversion = await self.client.post(
+            "/api/v1/tests/convert-to-k6",
+            json={"test_id": k6_test["id"]},
+        )
+        self.assertEqual(rejected_conversion.status_code, 422)
 
     async def test_custom_test_in_configured_directory_is_preview_only(self) -> None:
         with TemporaryDirectory() as temp_dir:
@@ -661,12 +987,137 @@ class FastApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(persisted.json()["id"], run["id"])
         self.assertEqual(history.json()["runs"][0]["id"], run["id"])
 
+    async def test_service_oauth_crud_and_confirmed_endpoint_run(self) -> None:
+        environment = await self.client.post(
+            "/api/v1/environments",
+            json={
+                "name": "perf03",
+                "base_url": "https://perf03.example.internal",
+                "description": "",
+            },
+        )
+        self.assertEqual(environment.status_code, 201, environment.text)
+        environment_id = environment.json()["id"]
+        secrets = {
+            "client_id": "test-client",
+            "client_secret": "very-secret-client-value",
+            "username": "test-user",
+            "password": "very-secret-password",
+        }
+        with patch.dict(
+            os.environ,
+            {"PULSECHECK_SECRET_KEY": Fernet.generate_key().decode("ascii")},
+        ):
+            oauth = await self.client.post(
+                "/api/v1/oauth-profiles",
+                json={
+                    "name": "perf03 oauth",
+                    "token_url": "https://perf03.example.internal/oauth/token",
+                    "client_auth_method": "basic",
+                    "scopes": "service.read",
+                    **secrets,
+                },
+            )
+        self.assertEqual(oauth.status_code, 201, oauth.text)
+        oauth_data = oauth.json()
+        self.assertTrue(oauth_data["has_credentials"])
+        for secret in secrets.values():
+            self.assertNotIn(secret, oauth.text)
+        listed_profiles = await self.client.get("/api/v1/oauth-profiles")
+        self.assertEqual(listed_profiles.status_code, 200)
+        self.assertNotIn(secrets["client_secret"], listed_profiles.text)
+
+        service = await self.client.post(
+            "/api/v1/services",
+            json={
+                "name": "Customer API",
+                "description": "Customer microservice",
+                "default_oauth_profile_id": oauth_data["id"],
+                "base_urls": [
+                    {
+                        "environment_id": environment_id,
+                        "base_url": "https://perf03.example.internal/api",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(service.status_code, 201, service.text)
+        service_id = service.json()["id"]
+        self.assertTrue(service.json()["base_urls"][0]["requires_confirmation"])
+        endpoint = await self.client.post(
+            f"/api/v1/services/{service_id}/endpoints",
+            json={
+                "name": "Create customer",
+                "path": "/v1/customers",
+                "method": "POST",
+                "request_body": {"name": "example"},
+            },
+        )
+        self.assertEqual(endpoint.status_code, 201, endpoint.text)
+        self.assertEqual(
+            endpoint.json()["effective_oauth_profile_id"],
+            oauth_data["id"],
+        )
+        service_list = await self.client.get("/api/v1/services")
+        self.assertEqual(service_list.status_code, 200)
+        self.assertEqual(
+            service_list.json()["services"][0]["endpoints"][0]["request_body"],
+            {"name": "example"},
+        )
+
+        run_payload = {
+            "tool": "k6",
+            "environment_id": environment_id,
+            "endpoint_id": endpoint.json()["id"],
+            "virtual_users": 1,
+            "duration_seconds": 5,
+        }
+        unconfirmed = await self.client.post("/api/v1/runs", json=run_payload)
+        self.assertEqual(unconfirmed.status_code, 422)
+        confirmed = await self.client.post(
+            "/api/v1/runs",
+            json={**run_payload, "confirm_non_get": True},
+        )
+        self.assertEqual(confirmed.status_code, 202, confirmed.text)
+        self.assertEqual(
+            confirmed.json()["target_url"],
+            "https://perf03.example.internal/api/v1/customers",
+        )
+        self.assertEqual(confirmed.json()["http_method"], "POST")
+
+        in_use = await self.client.delete(
+            f"/api/v1/oauth-profiles/{oauth_data['id']}"
+        )
+        self.assertEqual(in_use.status_code, 409)
+        deleted_service = await self.client.delete(
+            f"/api/v1/services/{service_id}"
+        )
+        self.assertEqual(deleted_service.status_code, 204)
+        deleted_oauth = await self.client.delete(
+            f"/api/v1/oauth-profiles/{oauth_data['id']}"
+        )
+        self.assertEqual(deleted_oauth.status_code, 204)
+
+    async def test_oauth_credentials_require_a_valid_encryption_key(self) -> None:
+        payload = {
+            "name": "missing key",
+            "token_url": "https://perf03.example.internal/oauth/token",
+            "client_id": "client",
+            "client_secret": "secret",
+            "username": "user",
+            "password": "password",
+        }
+        with patch.dict(os.environ, {}, clear=True):
+            response = await self.client.post("/api/v1/oauth-profiles", json=payload)
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("PULSECHECK_SECRET_KEY", response.json()["detail"])
+
     async def test_arbitrary_targets_and_out_of_bound_settings_are_rejected(self) -> None:
         response = await self.client.post(
             "/api/v1/runs",
             json={
                 "tool": "k6",
-                "virtual_users": 4,
+                "virtual_users": 51,
                 "duration_seconds": 5,
                 "target_url": "https://example.com",
             },

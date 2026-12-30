@@ -26,34 +26,89 @@
         </elementProp>
       </ThreadGroup>
       <hashTree>
-        <ConstantTimer guiclass="ConstantTimerGui" testclass="ConstantTimer" testname="One second pacing">
-          <stringProp name="ConstantTimer.delay">1000</stringProp>
-        </ConstantTimer>
-        <hashTree/>
-        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="GET local health">
+        <JSR223Sampler guiclass="TestBeanGUI" testclass="JSR223Sampler" testname="Load stage gate">
+          <stringProp name="scriptLanguage">beanshell</stringProp>
+          <stringProp name="parameters"></stringProp>
+          <stringProp name="filename"></stringProp>
+          <stringProp name="cacheKey">true</stringProp>
+          <stringProp name="script">// Holds this user back until the load stages call for it. Records no sample.
+// BeanShell, not Groovy: Groovy takes seconds to start and would eat short runs.
+String spec = props.getProperty("STAGES", "");
+SampleResult.setIgnore();
+while (spec.length() > 0) {
+    long elapsed = System.currentTimeMillis() - Long.parseLong(vars.get("TESTSTART.MS"));
+    long stageStart = 0;
+    long previous = 0;
+    double target = -1;
+    for (String stage : spec.split("/")) {
+        String[] parts = stage.split(":");
+        long span = Long.parseLong(parts[0]) * 1000;
+        long users = Long.parseLong(parts[1]);
+        if (target &lt; 0 &amp;&amp; elapsed &lt; stageStart + span) {
+            target = previous + (users - previous) * (double) (elapsed - stageStart) / span;
+        }
+        stageStart += span;
+        previous = users;
+    }
+    if (target &lt; 0) {
+        ctx.getThread().stop();
+        break;
+    }
+    if (ctx.getThreadNum() + 1 &lt;= target) {
+        break;
+    }
+    Thread.sleep(100);
+}</stringProp>
+        </JSR223Sampler>
+        <hashTree>
+          <ConstantTimer guiclass="ConstantTimerGui" testclass="ConstantTimer" testname="Think time">
+            <stringProp name="ConstantTimer.delay">${__P(THINK_TIME_MS,1000)}</stringProp>
+          </ConstantTimer>
+          <hashTree/>
+        </hashTree>
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Service endpoint">
           <intProp name="HTTPSampler.connect_timeout">2000</intProp>
           <intProp name="HTTPSampler.response_timeout">2000</intProp>
-          <stringProp name="HTTPSampler.domain">127.0.0.1</stringProp>
-          <stringProp name="HTTPSampler.port">8080</stringProp>
-          <stringProp name="HTTPSampler.protocol">http</stringProp>
-          <stringProp name="HTTPSampler.path">/health</stringProp>
-          <boolProp name="HTTPSampler.follow_redirects">true</boolProp>
-          <stringProp name="HTTPSampler.method">GET</stringProp>
+          <stringProp name="HTTPSampler.domain">${__P(TARGET_HOST,127.0.0.1)}</stringProp>
+          <stringProp name="HTTPSampler.port">${__P(TARGET_PORT,8080)}</stringProp>
+          <stringProp name="HTTPSampler.protocol">${__P(TARGET_PROTOCOL,http)}</stringProp>
+          <stringProp name="HTTPSampler.path">${__P(TARGET_PATH,/health)}</stringProp>
+          <boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+          <stringProp name="HTTPSampler.method">${__P(HTTP_METHOD,GET)}</stringProp>
           <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
-          <boolProp name="HTTPSampler.postBodyRaw">false</boolProp>
+          <boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
           <elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments" testname="User Defined Variables">
-            <collectionProp name="Arguments.arguments"/>
+            <collectionProp name="Arguments.arguments">
+              <elementProp name="" elementType="HTTPArgument">
+                <boolProp name="HTTPArgument.always_encode">false</boolProp>
+                <stringProp name="Argument.value">${__groovy(System.getenv('PULSECHECK_REQUEST_BODY') ?: '')}</stringProp>
+                <stringProp name="Argument.metadata">=</stringProp>
+              </elementProp>
+            </collectionProp>
           </elementProp>
         </HTTPSamplerProxy>
         <hashTree>
-          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Assert HTTP 200">
+          <HeaderManager guiclass="HeaderPanel" testclass="HeaderManager" testname="Request headers" enabled="true">
+            <collectionProp name="HeaderManager.headers">
+              <elementProp name="" elementType="Header">
+                <stringProp name="Header.name">Content-Type</stringProp>
+                <stringProp name="Header.value">application/json</stringProp>
+              </elementProp>
+              <elementProp name="" elementType="Header">
+                <stringProp name="Header.name">Authorization</stringProp>
+                <stringProp name="Header.value">${__groovy(System.getenv('PULSECHECK_AUTHORIZATION') ?: '')}</stringProp>
+              </elementProp>
+            </collectionProp>
+          </HeaderManager>
+          <hashTree/>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Assert HTTP 2xx">
             <collectionProp name="Asserion.test_strings">
-              <stringProp name="49586">200</stringProp>
+              <stringProp name="49586">2\d\d</stringProp>
             </collectionProp>
             <stringProp name="Assertion.custom_message"></stringProp>
             <stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
             <boolProp name="Assertion.assume_success">false</boolProp>
-            <intProp name="Assertion.test_type">8</intProp>
+            <intProp name="Assertion.test_type">2</intProp>
           </ResponseAssertion>
           <hashTree/>
         </hashTree>

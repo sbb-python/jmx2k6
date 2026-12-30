@@ -10,20 +10,20 @@ MAX_PREVIEW_BYTES = 256 * 1024
 
 _APPROVED_PLAN_HASHES = {
     ("k6", "local-health-check.js"): (
-        "952732b50d8d245153823091e286fa95c5a5849f49541e99b4d31746546776c4"
+        "a70e6ee31675e3fa67351c2a9ea135e675fa83752f2c54122cfe6f682c3460a3"
     ),
     ("jmeter", "local-health-check.jmx"): (
-        "87c583fab9458c279dad6fea33168dbf3164222c02e0f11ee34ff1976a31b839"
+        "c6e3911d54a508b25a2443517ff0528e0902be75c5b459ba546414b8734ab32d"
     ),
 }
 _TEST_DETAILS = {
     ("k6", "local-health-check.js"): (
         "Local health check",
-        "Bounded k6 check against 127.0.0.1:8080/health.",
+        "Bounded k6 check against the selected allow-listed /health target.",
     ),
     ("jmeter", "local-health-check.jmx"): (
         "Local health check",
-        "Bounded JMeter check against 127.0.0.1:8080/health.",
+        "Bounded JMeter check against the selected allow-listed /health target.",
     ),
     ("jmeter", "jmeter-basics-local.jmx"): (
         "JMeter basics",
